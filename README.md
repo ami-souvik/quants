@@ -119,10 +119,10 @@ agentic-trading/
 
 ```bash
 git clone <repo-url>
-cd agentic-trading
+cd quants
 
-# Python dependencies (uses uv.lock)
-uv sync --frozen --extra dev
+# Python dependencies (Python 3.12, uses uv.lock)
+uv sync --python 3.12 --frozen --extra dev
 
 # Dashboard dependencies
 cd dashboard && npm install && cd ..
@@ -131,27 +131,38 @@ cd dashboard && npm install && cd ..
 ### 2. Configure environment
 
 ```bash
+# Python pipeline env (at repo root)
 cp .env.example .env
-# Edit .env — at minimum set ANTHROPIC_API_KEY or GEMINI_API_KEY
+# Edit .env — set DATABASE_URL and at minimum ANTHROPIC_API_KEY or GEMINI_API_KEY
 # Leave KITE_* empty — Phase 2 only
+
+# Next.js dashboard env (in dashboard/)
+# Next.js reads dashboard/.env.local — set DATABASE_URL, BETTER_AUTH_SECRET, BETTER_AUTH_URL
+cp .env.example dashboard/.env.local
 ```
 
 Key variables:
 
-| Variable | Description |
-|----------|-------------|
-| `ANTHROPIC_API_KEY` | Claude API key (Haiku/Sonnet agents) |
-| `GEMINI_API_KEY` | Gemini API key (Flash agents) |
-| `DATABASE_URL` | Supabase PostgreSQL connection string |
-| `SLACK_WEBHOOK_URL` | Slack incoming webhook for failure & watchdog alerts |
-| `CRON_SECRET` | Vercel Cron bearer token for `/api/cron/watchdog` |
-| `PAPER_TRADING_MODE` | Must be `true` in Phase 1 |
-| `DRY_RUN` | `true` = run pipeline but skip all database writes |
-| `OLLAMA_BASE_URL` | Local Ollama fallback when cloud API keys are absent |
+| Variable | Where | Description |
+|----------|-------|-------------|
+| `DATABASE_URL` | Root + Dashboard | Supabase PostgreSQL connection string |
+| `ANTHROPIC_API_KEY` | Root | Claude API key (Haiku/Sonnet agents) |
+| `GEMINI_API_KEY` | Root | Gemini API key (Flash agents) |
+| `BETTER_AUTH_SECRET` | Dashboard | Random 32+ char secret for Better Auth sessions |
+| `BETTER_AUTH_URL` | Dashboard | Dashboard base URL (`http://localhost:3000` locally) |
+| `SLACK_WEBHOOK_URL` | Root + Dashboard | Slack incoming webhook for failure & watchdog alerts |
+| `CRON_SECRET` | Dashboard | Vercel Cron bearer token for `/api/cron/watchdog` |
+| `PAPER_TRADING_MODE` | Root | Must be `true` in Phase 1 |
+| `DRY_RUN` | Root | `true` = run pipeline but skip all database writes |
+| `OLLAMA_BASE_URL` | Root | Local Ollama fallback when cloud API keys are absent |
 
 If both `ANTHROPIC_API_KEY` and `GEMINI_API_KEY` are empty, agents automatically fall back to Ollama (`OLLAMA_MODEL`, default `llama3.2:3b`).
 
-### 3. Start the dashboard
+### 3. Initialize Supabase schema (first time)
+
+Run [supabase/schema.sql](supabase/schema.sql) and [supabase/migrations/002_precomputed_metrics.sql](supabase/migrations/002_precomputed_metrics.sql) in the Supabase SQL Editor (or via `psql "$DATABASE_URL"`).
+
+### 4. Start the dashboard
 
 ```bash
 cd dashboard
@@ -165,45 +176,38 @@ The Next.js dashboard reads directly from Supabase Postgres server-side (`DATABA
 
 ## Running the pipeline
 
-### Health check
+### Smoke-test all data sources
 
 ```bash
-curl http://localhost:8000/api/health
+uv run python -m trader.smoke_data
 ```
+
+Checks `yfinance`, NSE/ET/Livemint/Business Standard RSS feeds, FII/DII flows, corporate actions, and NSE trading holidays.
 
 ### Manual daily run
 
 ```bash
 # Dry-run (no DB writes, full agent execution)
-DRY_RUN=true python -m trader.daily_run
+DRY_RUN=true uv run python -m trader.daily_run
 
-# Full paper-trade run
-python -m trader.daily_run
+# Full paper-trade run (writes positions, decisions, trades, NAV, and precomputed metrics)
+uv run python -m trader.daily_run
 ```
 
 The pipeline is idempotent — running it twice on the same date is safe (the second run is a no-op).
-
-### Smoke-test market data
-
-```bash
-python -c "
-from trader.ingestion.market_data import fetch_eod_ohlcv
-print(fetch_eod_ohlcv('RELIANCE', days=5))
-"
-```
 
 ---
 
 ## Tests
 
 ```bash
-pytest trader/tests/
+uv run pytest trader/tests/
 
 # Individual suites
-pytest trader/tests/test_cost_model.py   # Must pass — financial arithmetic
-pytest trader/tests/test_agents.py       # Schema validation + circuit breakers
-pytest trader/tests/test_ledger.py       # Position limits + NAV calculation
-pytest trader/tests/test_ingestion.py    # News fetch + dedup
+uv run pytest trader/tests/test_cost_model.py   # Must pass — financial arithmetic
+uv run pytest trader/tests/test_agents.py       # Schema validation + circuit breakers
+uv run pytest trader/tests/test_ledger.py       # Position limits + NAV calculation
+uv run pytest trader/tests/test_ingestion.py    # News fetch + dedup
 ```
 
 ---
@@ -217,7 +221,8 @@ pytest trader/tests/test_ingestion.py    # News fetch + dedup
   - `smoke_data.yml`: Manual dispatch — checks reachability of yfinance, RSS feeds, FII/DII, NSE APIs
   - `backup.yml`: Sunday 05:00 UTC (+ manual dispatch) — dumps Supabase Postgres to a compressed workflow artifact (30-day retention)
 - **Database:** Supabase Postgres (`supabase/schema.sql`, `supabase/migrations/002_precomputed_metrics.sql`).
-- **Dashboard & Watchdog (Vercel):** `dashboard/` deploys to Vercel, reads Supabase Postgres directly in Server Components and Route Handlers, and runs `/api/cron/watchdog` at 12:30 UTC (18:00 IST) Mon–Fri to alert Slack if a trading day's `post_close` run is missing.
+- **Dashboard & Watchdog (Vercel):** Set the Vercel Root Directory to `dashboard/`, add `DATABASE_URL`, `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL`, `SLACK_WEBHOOK_URL`, and `CRON_SECRET` as Vercel environment variables. The app reads Supabase Postgres directly in Server Components and Route Handlers, and runs `/api/cron/watchdog` at 12:30 UTC (18:00 IST) Mon–Fri to alert Slack if a trading day's `post_close` run is missing.
+- **GitHub Actions secrets:** `DATABASE_URL`, `GEMINI_API_KEY`, `ANTHROPIC_API_KEY`, `SLACK_WEBHOOK_URL`, `REDDIT_CLIENT_ID`, `REDDIT_CLIENT_SECRET`.
 - **Legacy:** `legacy/infra/` (Terraform/ECS) and `trader/api/` (FastAPI) are unused in the serverless setup.
 
 ---
