@@ -1,0 +1,58 @@
+name: Post-Close Daily Pipeline
+
+on:
+  schedule:
+    # 16:30 IST (11:00 UTC) Mon-Fri
+    - cron: '0 11 * * 1-5'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Run in dry-run mode (no DB writes)"
+        required: false
+        default: false
+        type: boolean
+
+concurrency:
+  group: post-close
+  cancel-in-progress: false
+
+jobs:
+  post_close:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up uv and Python 3.12
+        uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+          enable-cache: true
+
+      - name: Install dependencies
+        run: uv sync --frozen
+
+      - name: Execute Post-Close Daily Run
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          REDDIT_CLIENT_ID: ${{ secrets.REDDIT_CLIENT_ID }}
+          REDDIT_CLIENT_SECRET: ${{ secrets.REDDIT_CLIENT_SECRET }}
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+          PAPER_TRADING_MODE: "true"
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run || 'false' }}
+          ENVIRONMENT: "production"
+        run: uv run python -m trader.daily_run
+
+      - name: Notify Slack on Failure
+        if: failure()
+        env:
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+        run: |
+          if [ -n "$SLACK_WEBHOOK_URL" ]; then
+            curl -fsS -X POST -H 'Content-type: application/json' \
+              --data '{"text":"RUN_FAILED: post_close workflow failed. Check GitHub Actions logs."}' \
+              "$SLACK_WEBHOOK_URL" || true
+          fi

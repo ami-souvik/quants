@@ -1,15 +1,12 @@
 """
-Application settings loaded from environment variables or AWS Secrets Manager.
+Application settings loaded from environment variables.
 In development: reads from .env file.
-In production: reads from AWS Secrets Manager (secrets injected via ECS task definition).
+In production: reads from environment variables (GitHub Actions secrets / Vercel env vars).
 """
-import json
 import logging
 from functools import lru_cache
 from typing import Literal
 
-import boto3
-from botocore.exceptions import ClientError
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
