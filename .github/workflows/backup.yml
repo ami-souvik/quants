@@ -1,0 +1,52 @@
+name: Weekly Supabase Backup
+
+on:
+  schedule:
+    # Sunday 05:00 UTC (10:30 IST)
+    - cron: '0 5 * * 0'
+  workflow_dispatch:
+
+concurrency:
+  group: pg-backup
+  cancel-in-progress: false
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Install postgresql-client
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq postgresql-client
+
+      - name: Dump Supabase Postgres
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: |
+          set -euo pipefail
+          if [ -z "$DATABASE_URL" ]; then
+            echo "DATABASE_URL secret is not set" >&2
+            exit 1
+          fi
+          FILENAME="supabase-backup-$(date -u +%Y-%m-%d).sql.gz"
+          pg_dump --no-owner --no-acl "$DATABASE_URL" | gzip > "$FILENAME"
+          echo "BACKUP_FILE=$FILENAME" >> "$GITHUB_ENV"
+
+      - name: Upload backup artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: supabase-backup
+          path: ${{ env.BACKUP_FILE }}
+          retention-days: 30
+
+      - name: Notify Slack on Failure
+        if: failure()
+        env:
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+        run: |
+          if [ -n "$SLACK_WEBHOOK_URL" ]; then
+            curl -fsS -X POST -H 'Content-type: application/json' \
+              --data '{"text":"RUN_FAILED: weekly backup workflow failed. Check GitHub Actions logs."}' \
+              "$SLACK_WEBHOOK_URL" || true
+          fi
