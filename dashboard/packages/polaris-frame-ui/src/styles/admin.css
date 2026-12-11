@@ -1,0 +1,25 @@
+/* @polaris-frame/ui — Design Tokens */
+.zg-admin-frame {
+  --adm-app-bg: #0a0a0a;
+  --adm-canvas-bg: #ffffff;
+  --adm-surface-muted: #f7f7f7;
+  --adm-surface-subtle: #f2f2f2;
+  --adm-text: #101010;
+  --adm-text-muted: #616161;
+  --adm-text-subtle: #8a8a8a;
+  --adm-nav-text: #e3e3e3;
+  --adm-nav-muted: #9e9e9e;
+  --adm-border: rgba(0, 0, 0, 0.08);
+  --adm-border-strong: rgba(0, 0, 0, 0.14);
+  --adm-card-shadow:
+    0 9px 10px -8px rgba(0, 0, 0, 0.13),
+    0 -2px 4px rgba(255, 255, 255, 0.5),
+    0 2px 1px -1px rgba(0, 0, 0, 0.05),
+    0 0 0 1px rgba(0, 0, 0, 0.07);
+  --adm-pill-shadow:
+    0 4px 16px rgba(0, 0, 0, 0.08),
+    0 0 0 1px rgba(0, 0, 0, 0.07);
+
+  font-family:
+    "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+}

@@ -1,16 +1,25 @@
 /**
  * Analytics / Metrics page.
- *
- * Shows benchmark comparison, per-agent hit rates, LLM cost breakdown,
- * and a statistical significance warning.
  */
+import {
+  Card,
+  KpiCard,
+  KpiGrid,
+  PageHeader,
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@polaris-frame/ui";
 import { formatPct } from "@/lib/api";
 import { getAnalytics, getDailyNav } from "@/lib/supabase-data";
 import { BenchmarkChart } from "@/components/BenchmarkChart";
 import { AgentHitRateChart } from "@/components/AgentHitRateChart";
 import { RefreshButton } from "@/components/RefreshButton";
 
-export const revalidate = 120;  // analytics is slow — cache for 2 min
+export const revalidate = 120;
 
 export default async function MetricsPage() {
   let data = null;
@@ -18,140 +27,100 @@ export default async function MetricsPage() {
   let error: string | null = null;
 
   try {
-    [data, navData] = await Promise.all([
-      getAnalytics(),
-      getDailyNav(),
-    ]);
+    [data, navData] = await Promise.all([getAnalytics(), getDailyNav()]);
   } catch (err) {
     error = err instanceof Error ? err.message : "Failed to load analytics";
   }
 
   return (
-    <div className="space-y-6">
-      {/* Header */}
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-xl font-semibold text-text">Performance Analytics</h1>
-          <p className="text-xs text-subtle mt-0.5">
-            Strategy vs benchmarks · Per-agent signal quality · LLM cost breakdown
-          </p>
-        </div>
-        <RefreshButton />
-      </div>
+    <div className="space-y-4">
+      <PageHeader
+        title="Performance Analytics"
+        subtitle="Strategy vs benchmarks · Per-agent signal quality · LLM cost breakdown"
+        actions={<RefreshButton />}
+      />
 
       {error && (
-        <div className="rounded-lg border border-bear/40 bg-bear/10 p-4 text-bear text-sm">
-          {error}
-        </div>
+        <Card className="border border-[#fca5a5] bg-[#fef2f2]">
+          <p className="text-sm text-[#991b1b]">{error}</p>
+        </Card>
       )}
 
       {data && (
         <>
-          {/* Statistical warning */}
-          <div className="rounded-lg border border-gold/30 bg-gold/5 p-4 text-gold text-xs">
-            ⚠ {data.statistical_warning}
-          </div>
+          <Card className="border border-[#fcd34d] bg-[#fffbeb] py-3">
+            <p className="text-xs font-medium text-[#92400e]">
+              ⚠ {data.statistical_warning}
+            </p>
+          </Card>
 
-          {/* Key metrics strip */}
-          <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
-            {[
-              { label: "Sharpe", value: data.sharpe.toFixed(2) },
-              { label: "Sortino", value: data.sortino.toFixed(2) },
-              { label: "Max Drawdown", value: formatPct(data.max_drawdown_pct) },
-              { label: "Win Rate", value: formatPct(data.win_rate * 100, 1) },
-              { label: "Profit Factor", value: data.profit_factor.toFixed(2) },
-            ].map(({ label, value }) => (
-              <div key={label} className="rounded-xl border border-border bg-surface p-4">
-                <p className="text-xs text-subtle">{label}</p>
-                <p className="text-xl font-semibold font-mono mt-1 text-text">{value}</p>
-              </div>
-            ))}
-          </div>
+          <KpiGrid columns={4}>
+            <KpiCard label="Sharpe" value={data.sharpe.toFixed(2)} />
+            <KpiCard label="Sortino" value={data.sortino.toFixed(2)} />
+            <KpiCard
+              label="Max Drawdown"
+              value={formatPct(data.max_drawdown_pct)}
+              deltaTone={data.max_drawdown_pct < -5 ? "negative" : "neutral"}
+            />
+            <KpiCard
+              label="Win Rate / PF"
+              value={formatPct(data.win_rate * 100, 1)}
+              delta={`Profit Factor ${data.profit_factor.toFixed(2)}`}
+            />
+          </KpiGrid>
 
-          {/* Benchmark chart */}
-          <div className="rounded-xl border border-border bg-surface p-4">
-            <h2 className="text-sm font-semibold text-subtle mb-4">
-              Portfolio vs Benchmarks
-            </h2>
+          <Card title="Portfolio vs Benchmarks">
             <BenchmarkChart
               portfolioNav={navData?.points ?? []}
               benchmarks={data.benchmark_comparison}
               initialCapital={1_000_000}
             />
-          </div>
+          </Card>
 
-          {/* Two-column: agent hit rates + cost breakdown */}
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-            {/* Agent hit rates */}
-            <div className="rounded-xl border border-border bg-surface p-4">
-              <h2 className="text-sm font-semibold text-subtle mb-4">
-                Per-Agent Signal Quality
-              </h2>
-              <p className="text-xs text-subtle mb-3">
-                Hit rate = % of directional calls that aligned with market direction (Nifty proxy).
-                Does not account for magnitude — use as a relative ranking only.
-              </p>
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+            <Card
+              title="Per-Agent Signal Quality"
+              subtitle="Hit rate = % of directional calls aligned with market direction (Nifty proxy)"
+            >
               <AgentHitRateChart agentHitRates={data.agent_hit_rates} />
-            </div>
+            </Card>
 
-            {/* LLM cost breakdown */}
-            <div className="rounded-xl border border-border bg-surface p-4">
-              <h2 className="text-sm font-semibold text-subtle mb-4">
-                LLM Cost Breakdown
-              </h2>
+            <Card title="LLM Cost Breakdown">
               {data.agent_cost_breakdown.length === 0 ? (
-                <p className="text-subtle text-sm text-center py-8">
-                  No cost data yet — run the pipeline first.
+                <p className="py-12 text-center text-sm text-[#616161]">
+                  No LLM cost records yet.
                 </p>
               ) : (
-                <div className="overflow-x-auto">
-                  <table className="w-full text-xs">
-                    <thead>
-                      <tr className="text-subtle border-b border-border">
-                        <th className="text-left pb-2">Agent</th>
-                        <th className="text-left pb-2">Model</th>
-                        <th className="text-right pb-2">Calls</th>
-                        <th className="text-right pb-2">Cost</th>
-                        <th className="text-right pb-2">Tokens↑</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {data.agent_cost_breakdown.map((row) => (
-                        <tr
-                          key={`${row.agent}-${row.model}`}
-                          className="border-b border-border/50"
-                        >
-                          <td className="py-2 text-text">{row.agent}</td>
-                          <td className="py-2 font-mono text-subtle">{row.model}</td>
-                          <td className="py-2 text-right text-subtle">{row.call_count}</td>
-                          <td className="py-2 text-right font-mono text-gold">
-                            ${row.total_cost_usd.toFixed(4)}
-                          </td>
-                          <td className="py-2 text-right font-mono text-subtle">
-                            {row.total_input_tokens.toLocaleString()}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                    <tfoot>
-                      <tr className="border-t border-border">
-                        <td colSpan={3} className="pt-2 text-subtle">Total</td>
-                        <td className="pt-2 text-right font-mono text-gold font-semibold">
-                          ${data.agent_cost_breakdown
-                            .reduce((s, r) => s + r.total_cost_usd, 0)
-                            .toFixed(4)}
-                        </td>
-                        <td className="pt-2 text-right font-mono text-subtle">
-                          {data.agent_cost_breakdown
-                            .reduce((s, r) => s + r.total_input_tokens, 0)
-                            .toLocaleString()}
-                        </td>
-                      </tr>
-                    </tfoot>
-                  </table>
-                </div>
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>Agent</TableHead>
+                      <TableHead>Model</TableHead>
+                      <TableHead align="right">Calls</TableHead>
+                      <TableHead align="right">Cost</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {data.agent_cost_breakdown.map((row) => (
+                      <TableRow key={`${row.agent}-${row.model}`}>
+                        <TableCell className="font-medium text-[#101010]">
+                          {row.agent}
+                        </TableCell>
+                        <TableCell className="font-mono text-xs text-[#616161]">
+                          {row.model}
+                        </TableCell>
+                        <TableCell align="right" numeric>
+                          {row.call_count}
+                        </TableCell>
+                        <TableCell align="right" numeric>
+                          ${row.total_cost_usd.toFixed(4)}
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
               )}
-            </div>
+            </Card>
           </div>
         </>
       )}

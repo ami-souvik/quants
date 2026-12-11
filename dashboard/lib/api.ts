@@ -363,11 +363,11 @@ export function pnlColor(value: number): string {
 /** Map a PM decision string to a badge colour class. */
 export function decisionColor(decision: string | null): string {
   switch (decision) {
-    case "BUY":  return "bg-bull/20 text-bull";
+    case "BUY": return "bg-bull/20 text-bull";
     case "EXIT":
     case "SELL": return "bg-bear/20 text-bear";
     case "HOLD": return "bg-gold/20 text-gold";
     case "SKIP": return "bg-muted/20 text-subtle";
-    default:     return "bg-muted/20 text-subtle";
+    default: return "bg-muted/20 text-subtle";
   }
 }

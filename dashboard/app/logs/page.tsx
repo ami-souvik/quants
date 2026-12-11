@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState, useCallback } from "react";
+import { Input, PageHeader } from "@polaris-frame/ui";
 import {
   api,
   type LogSession,
@@ -330,23 +331,20 @@ export default function LogsPage() {
   const totalWarnings = sessions.reduce((s, x) => s + x.warning_count, 0);
 
   return (
-    <div className="max-w-[1200px] mx-auto px-6 py-8 space-y-6">
-      {/* Header */}
-      <div className="flex items-center justify-between pb-6 border-b border-border">
-        <div>
-          <h1 className="text-xl font-semibold text-text">Run Logs</h1>
-          <p className="text-[12px] text-subtle mt-0.5">
-            Each row is one completed run · stored in S3 · click to view full log
-          </p>
-        </div>
-        <input
-          type="date"
-          value={date}
-          max={today()}
-          onChange={(e) => setDate(e.target.value)}
-          className="bg-surface border border-border text-text text-[12px] px-3 py-1.5 font-mono focus:outline-none focus:border-accent"
-        />
-      </div>
+    <div className="space-y-4">
+      <PageHeader
+        title="Run Logs"
+        subtitle="Each row is one completed run · stored in Supabase · click to view full log"
+        actions={
+          <Input
+            type="date"
+            value={date}
+            max={today()}
+            onChange={(e) => setDate(e.target.value)}
+            className="w-auto font-mono"
+          />
+        }
+      />
 
       {/* Day-level summary strip */}
       {sessions.length > 0 && (
