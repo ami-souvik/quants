@@ -1,7 +1,7 @@
 # NSE LLM Trader
 
 A personal, paper-trading multi-agent system for Indian equities (NSE).  
-Five LLM agents debate 15 large-cap Nifty 50 stocks every weekday at 17:00 IST and produce structured trade decisions. All fills are **simulated** — no real money is ever touched in Phase 1.
+Five LLM agents debate 15 large-cap Nifty 50 stocks every weekday at 16:30 IST (via GitHub Actions) and produce structured trade decisions. All fills are **simulated** — no real money is ever touched in Phase 1.
 
 > **Paper Trading Mode only.** `PAPER_TRADING_MODE=true` is enforced at the top of `daily_run.py`.
 
@@ -10,7 +10,7 @@ Five LLM agents debate 15 large-cap Nifty 50 stocks every weekday at 17:00 IST a
 ## How it works
 
 ```
-17:00 IST (Mon–Fri)
+16:30 IST (Mon–Fri, GitHub Actions)
          │
          ▼
   ┌─────────────────┐
@@ -36,7 +36,7 @@ Five LLM agents debate 15 large-cap Nifty 50 stocks every weekday at 17:00 IST a
   └────────┬────────┘
            │
            ▼
-  DynamoDB · S3 · Redis → Next.js dashboard
+  Supabase Postgres → Next.js dashboard (Vercel)
 ```
 
 The full visual breakdown is available at `/how-it-works` in the dashboard.
@@ -72,29 +72,34 @@ The full visual breakdown is available at `/how-it-works` in the dashboard.
 ```
 agentic-trading/
 ├── trader/                   # Python backend
-│   ├── daily_run.py          # Entry point — runs all 15 tickers sequentially
-│   ├── main.py               # FastAPI app
+│   ├── daily_run.py          # Post-close entry point — runs all 15 tickers sequentially
+│   ├── pre_market.py         # Pre-market digest entry point (stub)
+│   ├── weekly_review.py      # Weekly review entry point (stub)
+│   ├── smoke_data.py         # Data source reachability smoke test
 │   ├── agents/               # 5 LLM agents (base, news_sentiment, technical,
 │   │                         #   fundamentals, bull_bear, portfolio_manager)
 │   ├── ingestion/            # market_data, news (18 RSS feeds), fii_dii, dedup
 │   ├── orchestration/        # LangGraph state machine (graph, state, runner)
 │   ├── ledger/               # paper_trade, cost_model, circuit_breaker
-│   ├── storage/              # DynamoDB + S3 helpers
+│   ├── storage/              # Supabase PostgreSQL helpers + report builder
 │   ├── metrics/              # Sharpe, Sortino, drawdown, benchmarks
-│   ├── api/                  # FastAPI routes (positions, decisions, metrics, health)
+│   ├── api/                  # Optional/legacy FastAPI routes (not used by dashboard)
 │   ├── prompts/              # Agent prompts as versioned Markdown files
 │   ├── config/               # Pydantic settings + ticker list
 │   └── tests/                # pytest suite
-├── dashboard/                # Next.js 14 App Router (Tailwind, dark mode)
+├── dashboard/                # Next.js 14 App Router (Vercel, reads Supabase directly)
+│   ├── vercel.json           # Vercel Cron watchdog (/api/cron/watchdog at 18:00 IST)
 │   └── app/
 │       ├── page.tsx          # Main dashboard (NAV chart, positions)
 │       ├── decisions/        # Agent decision log with date filter
 │       ├── metrics/          # Performance vs 5 benchmarks
 │       ├── logs/             # Daily run log viewer
+│       ├── report/           # Daily run report viewer
 │       └── how-it-works/     # Visual system architecture explainer
-├── infra/                    # Terraform — ECS, DynamoDB, S3, EventBridge, SNS
-├── docker-compose.yml        # Local dev: FastAPI + Redis + local DynamoDB
-├── Dockerfile
+├── supabase/                 # Postgres schema & additive migrations
+├── .github/workflows/        # Scheduled GitHub Actions (post_close, pre_market,
+│                             #   weekly_review, smoke_data, backup)
+├── legacy/infra/             # Unused legacy AWS Terraform/ECS config
 └── pyproject.toml
 ```
 
@@ -102,10 +107,9 @@ agentic-trading/
 
 ## Prerequisites
 
-- Python 3.12+
+- Python 3.12+ (`uv`)
 - Node.js 18+
-- Docker + Docker Compose
-- AWS CLI configured (`aws sts get-caller-identity` should return your account)
+- Supabase PostgreSQL database (`DATABASE_URL`)
 
 ---
 
@@ -117,8 +121,8 @@ agentic-trading/
 git clone <repo-url>
 cd agentic-trading
 
-# Python dependencies
-pip install -e ".[dev]"
+# Python dependencies (uses uv.lock)
+uv sync --frozen --extra dev
 
 # Dashboard dependencies
 cd dashboard && npm install && cd ..
@@ -138,31 +142,24 @@ Key variables:
 |----------|-------------|
 | `ANTHROPIC_API_KEY` | Claude API key (Haiku/Sonnet agents) |
 | `GEMINI_API_KEY` | Gemini API key (Flash agents) |
+| `DATABASE_URL` | Supabase PostgreSQL connection string |
+| `SLACK_WEBHOOK_URL` | Slack incoming webhook for failure & watchdog alerts |
+| `CRON_SECRET` | Vercel Cron bearer token for `/api/cron/watchdog` |
 | `PAPER_TRADING_MODE` | Must be `true` in Phase 1 |
-| `DYNAMO_ENDPOINT_URL` | Set to `http://localhost:8001` for local DynamoDB |
-| `DRY_RUN` | `true` = run pipeline but skip all DynamoDB writes |
+| `DRY_RUN` | `true` = run pipeline but skip all database writes |
 | `OLLAMA_BASE_URL` | Local Ollama fallback when cloud API keys are absent |
 
 If both `ANTHROPIC_API_KEY` and `GEMINI_API_KEY` are empty, agents automatically fall back to Ollama (`OLLAMA_MODEL`, default `llama3.2:3b`).
 
-### 3. Start the stack
-
-```bash
-docker compose up
-```
-
-Services:
-- `trader-api` → [http://localhost:8000](http://localhost:8000)
-- `redis` → `localhost:6379`
-- `dynamodb-local` → `localhost:8001` (when `DYNAMO_ENDPOINT_URL` is set)
-
-### 4. Start the dashboard
+### 3. Start the dashboard
 
 ```bash
 cd dashboard
 npm run dev
 # → http://localhost:3000
 ```
+
+The Next.js dashboard reads directly from Supabase Postgres server-side (`DATABASE_URL`). FastAPI (`trader/api`, `trader/main.py`) is optional/legacy and not required in the request path.
 
 ---
 
@@ -211,19 +208,17 @@ pytest trader/tests/test_ingestion.py    # News fetch + dedup
 
 ---
 
-## API reference
+## Serverless deployment (GitHub Actions + Supabase + Vercel)
 
-All endpoints require `X-API-Key: <API_KEY>` header (set in `.env`).
-
-| Method | Path | Description |
-|--------|------|-------------|
-| `GET` | `/api/health` | Pipeline status, last run time, circuit breakers |
-| `GET` | `/api/positions` | Open positions with P&L |
-| `GET` | `/api/decisions?date=YYYY-MM-DD` | All agent decisions for a date |
-| `GET` | `/api/metrics/summary` | Sharpe, Sortino, drawdown, win rate |
-| `GET` | `/api/metrics/daily?from=…&to=…` | NAV time series |
-
-Responses are cached in Redis for 60 seconds.
+- **Pipeline schedules (GitHub Actions in `.github/workflows/`):**
+  - `post_close.yml`: Mon–Fri 11:00 UTC (16:30 IST) — runs `python -m trader.daily_run`
+  - `pre_market.yml`: Mon–Fri 03:00 UTC (08:30 IST) — runs `python -m trader.pre_market`
+  - `weekly_review.yml`: Saturday 04:30 UTC (10:00 IST) — runs `python -m trader.weekly_review`
+  - `smoke_data.yml`: Manual dispatch — checks reachability of yfinance, RSS feeds, FII/DII, NSE APIs
+  - `backup.yml`: Sunday 05:00 UTC (+ manual dispatch) — dumps Supabase Postgres to a compressed workflow artifact (30-day retention)
+- **Database:** Supabase Postgres (`supabase/schema.sql`, `supabase/migrations/002_precomputed_metrics.sql`).
+- **Dashboard & Watchdog (Vercel):** `dashboard/` deploys to Vercel, reads Supabase Postgres directly in Server Components and Route Handlers, and runs `/api/cron/watchdog` at 12:30 UTC (18:00 IST) Mon–Fri to alert Slack if a trading day's `post_close` run is missing.
+- **Legacy:** `legacy/infra/` (Terraform/ECS) and `trader/api/` (FastAPI) are unused in the serverless setup.
 
 ---
 
@@ -257,20 +252,9 @@ The Portfolio Manager only places a BUY if the expected move exceeds the 28 bps 
 
 ---
 
-## AWS deployment
+## Legacy AWS deployment
 
-Infrastructure is defined in `infra/` (Terraform, `ap-south-1`).
-
-```bash
-cd infra
-terraform init
-terraform plan -var="alert_email=you@example.com"
-terraform apply
-```
-
-The EventBridge cron (`cron(30 11 ? * MON-FRI *)`) triggers the ECS Fargate task at 17:00 IST on every trading day. Logs go to CloudWatch (`/ecs/nse-llm-trader`, 30-day retention).
-
-**Cost target:** < ₹2,000/month (LLM + AWS combined). LLM target: < $0.40/run.
+The previous AWS Terraform/ECS configuration has been archived to `legacy/infra/` and is no longer used.
 
 ---
 
@@ -287,10 +271,9 @@ The EventBridge cron (`cron(30 11 ? * MON-FRI *)`) triggers the ECS Fargate task
 
 - `PAPER_TRADING_MODE=true` checked at the top of `daily_run.py` — exits if false
 - `kiteconnect` order-placement methods (`place_order`, `modify_order`, `cancel_order`) must not exist in the codebase until Phase 2
-- All monetary values stored as `Decimal` in DynamoDB, never `float`
 - All datetimes must be timezone-aware IST (`Asia/Kolkata`)
 - Never store full article body — headline + URL + 2-sentence summary only
-- Secrets loaded from environment / AWS Secrets Manager only — `.env` is gitignored
+- Secrets loaded from environment / GitHub Actions secrets / Vercel env vars only — `.env` is gitignored
 
 ---
 

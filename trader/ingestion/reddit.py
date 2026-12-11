@@ -19,14 +19,7 @@ _POST_LIMIT = 50  # Posts to scan per subreddit
 
 
 def _redis():
-    try:
-        import redis as redis_lib
-        from trader.config.settings import get_settings
-        client = redis_lib.from_url(get_settings().redis_url, decode_responses=True)
-        client.ping()
-        return client
-    except Exception:
-        return None
+    return None
 
 
 def _cache_get(key: str) -> list | None:

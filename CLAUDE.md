@@ -11,25 +11,23 @@ a personal-use, paper-trading, multi-agent LLM system for Indian equity markets 
 
 The system will:
 - Watch **15 large-cap Nifty 50 stocks** (list in §3)
-- Run **once daily at 17:00 IST** (after market close, news settled)
+- Run **once daily at 16:30 IST (11:00 UTC) Mon–Fri** via GitHub Actions (`post_close.yml`), plus `pre_market.yml` (08:30 IST) and `weekly_review.yml` (Saturday 10:00 IST)
 - Use **5 LLM agents** that debate and produce a structured trade decision
 - Record all decisions in a **paper-trading ledger** (no real money yet)
-- Display everything in a **Next.js dashboard**
-- Run on **AWS** with full **Terraform IaC**
-- Cost **under ₹2,000/month** total (LLM + infra combined)
+- Display everything in a **Next.js dashboard** on Vercel reading **Supabase Postgres** directly server-side
+- Run **100% serverless / free tier** (no always-on server, no Docker)
 
 This is **Phase 1: Paper Trading** (Month 1). No real broker order placement.
 After 30 days of validated paper performance, we graduate to Phase 2 (live Zerodha).
 
-**Tech stack I own:**
-- Languages: Python, TypeScript/JavaScript
-- Backend: Python FastAPI
-- Databases: DynamoDB (trades/positions/NAV), Redis (hot cache)
-- Cloud: AWS (ECS Fargate, EventBridge, SQS, S3, Secrets Manager, CloudWatch)
-- IaC: Terraform
-- Containers: Docker
-- AI: Anthropic Claude API, multi-agent orchestration
-- Frontend: Next.js (Vercel free tier)
+**Tech stack:**
+- Languages: Python 3.12 (`uv`), TypeScript/JavaScript
+- Pipeline & Watchdog: GitHub Actions (scheduled workflows) + Vercel Cron (`/api/cron/watchdog` at 18:00 IST)
+- Database: Supabase Postgres (`supabase/schema.sql`, `supabase/migrations/`)
+- Caching: In-memory TTL cache (`trader/ingestion/cache.py`, no Redis)
+- Legacy (unused): `legacy/infra/` (Terraform/ECS), `trader/api/` (optional FastAPI)
+- AI: Google Gemini / Anthropic Claude / Ollama fallback, multi-agent orchestration
+- Frontend: Next.js 14 App Router (Vercel free tier), reading Supabase directly in Server Components & Route Handlers
 - Agent framework: LangGraph 1.2.x
 
 ---

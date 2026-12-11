@@ -53,12 +53,6 @@ class Settings(BaseSettings):
         description="PostgreSQL / Supabase connection URL",
     )
 
-    # Redis (Upstash / Local Redis)
-    redis_url: str = Field(
-        default="redis://localhost:6379",
-        description="Redis connection URL (Upstash or local)",
-    )
-
     # Agent model configuration
     # Use prefixes: "google/", "anthropic/", "ollama/" to select backend.
     # Agents automatically fall back to Ollama if the corresponding API key is missing.

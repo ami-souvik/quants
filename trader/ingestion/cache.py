@@ -1,38 +1,25 @@
 from __future__ import annotations
 
+import time
 from typing import Any
-import pickle
 
 
 class Cache:
-    def __init__(self, ttl: int = 60*60*24):
-        self.ttl = ttl
-        self.redis = self._redis()
+    """Simple in-memory TTL cache (replaces Redis for serverless/CI runs)."""
 
-    def _redis(self):
-        try:
-            import redis as redis_lib
-            from trader.config.settings import get_settings
-            client = redis_lib.from_url(get_settings().redis_url, decode_responses=True)
-            client.ping()
-            return client
-        except Exception:
-            return None
+    def __init__(self, ttl: int = 60 * 60 * 24):
+        self.ttl = ttl
+        self._store: dict[str, tuple[float, Any]] = {}
 
     def _get(self, key: str) -> Any | None:
-        if self.redis is None:
+        entry = self._store.get(key)
+        if entry is None:
             return None
-        try:
-            raw = self.redis.get(key)
-            return pickle.loads(raw) if raw else None
-        except Exception:
+        expires_at, value = entry
+        if time.monotonic() > expires_at:
+            self._store.pop(key, None)
             return None
-
+        return value
 
     def _set(self, key: str, value: Any) -> None:
-        if self.redis is None:
-            return
-        try:
-            self.redis.setex(key, self.ttl, pickle.dumps(value))
-        except Exception:
-            pass
+        self._store[key] = (time.monotonic() + self.ttl, value)
