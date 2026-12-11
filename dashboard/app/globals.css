@@ -1,5 +1,5 @@
 @import "tailwindcss";
-@source "../packages/polaris-frame-ui/src";
+@source "../node_modules/@polaris-frame/ui";
 
 @theme inline {
   --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;

@@ -14,9 +14,7 @@
     "incremental": true,
     "plugins": [{ "name": "next" }],
     "paths": {
-      "@/*": ["./*"],
-      "@polaris-frame/ui": ["./packages/polaris-frame-ui/src/index.ts"],
-      "@polaris-frame/ui/styles.css": ["./packages/polaris-frame-ui/src/styles/admin.css"]
+      "@/*": ["./*"]
     }
   },
   "include": ["next-env.d.ts", "**/*.ts", "**/*.tsx", ".next/types/**/*.ts"],

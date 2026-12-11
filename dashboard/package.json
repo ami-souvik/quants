@@ -2,9 +2,6 @@
   "name": "nse-trader-dashboard",
   "version": "0.1.0",
   "private": true,
-  "workspaces": [
-    "packages/*"
-  ],
   "scripts": {
     "dev": "next dev",
     "build": "next build",
@@ -21,7 +18,7 @@
     "clsx": "^2.1.1",
     "better-auth": "^1.1.18",
     "pg": "^8.12.0",
-    "@polaris-frame/ui": "*"
+    "@polaris-frame/ui": "git+https://github.com/ami-souvik/polaris-frame-ui.git"
   },
   "devDependencies": {
     "@types/node": "^20.14.2",
