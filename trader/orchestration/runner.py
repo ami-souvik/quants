@@ -595,6 +595,9 @@ def run_daily(trade_date_str: str | None = None) -> DailyRunState:
     except Exception as e:
         logger.error("Failed to persist NAV for %s: %s", trade_date_str, e)
 
+    if not settings.dry_run:
+        _persist_precomputed_metrics(trade_date_str, settings)
+
     completed_at = datetime.now(IST).isoformat()
     run_state["completed_at"] = completed_at
     run_state["portfolio"] = nav_snap.as_dict()
@@ -619,3 +622,121 @@ def run_daily(trade_date_str: str | None = None) -> DailyRunState:
         logger.error("Failed to build/persist daily report: %s", e)
 
     return run_state
+
+
+def _persist_precomputed_metrics(trade_date_str: str, settings) -> None:
+    """Compute and persist portfolio-level metrics & benchmarks for dashboard reads."""
+    try:
+        from collections import defaultdict
+        from trader.metrics.benchmarks import compute_nifty_tri_benchmark
+        from trader.metrics.performance import (
+            _to_float,
+            calculate_avg_win_loss_ratio,
+            calculate_max_drawdown,
+            calculate_max_drawdown_current,
+            calculate_per_agent_hit_rate,
+            calculate_profit_factor,
+            calculate_sharpe,
+            calculate_sortino,
+            calculate_win_rate,
+        )
+
+        nav_history = postgres.get_nav_history()
+        if not nav_history:
+            return
+
+        daily_returns = [_to_float(n.get("daily_return_pct", 0)) / 100 for n in nav_history]
+        nav_series = [_to_float(n.get("nav_inr", settings.initial_capital_inr)) for n in nav_history]
+
+        trades = postgres.get_all_trades()
+        buy_values: dict[str, list[float]] = defaultdict(list)
+        trade_pnls: list[float] = []
+        for t in trades:
+            sym = t.get("ticker", "")
+            side = t.get("side", "")
+            fill_price = _to_float(t.get("price") or t.get("fill_price", 0))
+            qty = int(_to_float(t.get("qty", 0)))
+            cost_inr = _to_float(t.get("cost_inr") or t.get("simulated_cost_inr", 0))
+            if side == "BUY":
+                buy_values[sym].append(fill_price * qty + cost_inr)
+            elif side in ("EXIT", "SELL") and buy_values[sym]:
+                entry_val = buy_values[sym].pop(0)
+                trade_pnls.append(fill_price * qty - cost_inr - entry_val)
+
+        all_decisions: list[dict] = []
+        for nav in nav_history:
+            ds = str(nav.get("date", ""))
+            if ds:
+                try:
+                    all_decisions.extend(postgres.get_decisions_for_date(ds))
+                except Exception:
+                    pass
+
+        hit_rates = calculate_per_agent_hit_rate(all_decisions, nav_history)
+        agent_hit_rates = [
+            {
+                "agent": name,
+                "hit_rate": stats["hit_rate"],
+                "n_calls": stats["n_calls"],
+                "avg_confidence": stats["avg_confidence"],
+            }
+            for name, stats in hit_rates.items()
+        ]
+
+        cost_map: dict[tuple[str, str], dict] = {}
+        for dec in all_decisions:
+            agent_name = dec.get("agent") or "Unknown"
+            model = dec.get("model", "unknown")
+            key = (agent_name, model)
+            if key not in cost_map:
+                cost_map[key] = {
+                    "total_cost_usd": 0.0,
+                    "total_input_tokens": 0,
+                    "total_output_tokens": 0,
+                    "call_count": 0,
+                }
+            cost_map[key]["total_cost_usd"] += _to_float(dec.get("cost_usd", 0))
+            cost_map[key]["total_input_tokens"] += int(_to_float(dec.get("input_tokens", 0)))
+            cost_map[key]["total_output_tokens"] += int(_to_float(dec.get("output_tokens", 0)))
+            cost_map[key]["call_count"] += 1
+
+        agent_cost_breakdown = [
+            {
+                "agent": agent,
+                "model": model,
+                "total_cost_usd": round(stats["total_cost_usd"], 6),
+                "total_input_tokens": stats["total_input_tokens"],
+                "total_output_tokens": stats["total_output_tokens"],
+                "call_count": stats["call_count"],
+            }
+            for (agent, model), stats in sorted(cost_map.items())
+        ]
+
+        nifty_benchmark = compute_nifty_tri_benchmark(nav_history)
+
+        postgres.put_portfolio_metrics({
+            "run_date": trade_date_str,
+            "initial_capital_inr": settings.initial_capital_inr,
+            "sharpe": calculate_sharpe(daily_returns),
+            "sortino": calculate_sortino(daily_returns),
+            "max_drawdown_pct": calculate_max_drawdown(nav_series),
+            "current_drawdown_pct": calculate_max_drawdown_current(nav_series),
+            "win_rate": calculate_win_rate(trade_pnls),
+            "profit_factor": calculate_profit_factor(trade_pnls),
+            "avg_win_loss_ratio": calculate_avg_win_loss_ratio(trade_pnls),
+            "total_trades": len(trades),
+            "total_llm_cost_usd": sum(_to_float(n.get("total_llm_cost_usd_today", 0)) for n in nav_history),
+            "days_running": len(daily_returns),
+            "benchmark_comparison": {
+                "nifty50_tri": nifty_benchmark,
+                "equal_weight": [],
+                "momentum_5d": [],
+                "mean_reversion_5d": [],
+                "buy_and_hold": [],
+            },
+            "agent_hit_rates": agent_hit_rates,
+            "agent_cost_breakdown": agent_cost_breakdown,
+        })
+        logger.info("Precomputed portfolio_metrics persisted for %s", trade_date_str)
+    except Exception as exc:
+        logger.error("Failed to compute/persist portfolio_metrics for %s: %s", trade_date_str, exc)

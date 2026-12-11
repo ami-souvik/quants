@@ -1,10 +1,8 @@
 import { betterAuth } from "better-auth";
-import { Pool } from "pg";
+import { getPool } from "@/lib/db";
 
 export const auth = betterAuth({
-  database: new Pool({
-    connectionString: process.env.DATABASE_URL || process.env.POSTGRES_URL,
-  }),
+  database: getPool(),
   emailAndPassword: {
     enabled: true,
   },

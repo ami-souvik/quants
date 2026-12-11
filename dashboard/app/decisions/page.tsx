@@ -4,7 +4,7 @@
  * Shows all 15 ticker decisions for a selected date. Each ticker is a
  * collapsible DecisionCard with all 5 agent outputs.
  */
-import { api } from "@/lib/api";
+import { getDecisions } from "@/lib/supabase-data";
 import { DecisionCard } from "@/components/DecisionCard";
 import { DecisionsDatePicker } from "@/components/DecisionsDatePicker";
 import { RefreshButton } from "@/components/RefreshButton";
@@ -23,7 +23,7 @@ export default async function DecisionsPage({ searchParams }: Props) {
   let error: string | null = null;
 
   try {
-    data = await api.decisions(selectedDate);
+    data = await getDecisions(selectedDate);
   } catch (err) {
     error = err instanceof Error ? err.message : "Failed to load decisions";
   }

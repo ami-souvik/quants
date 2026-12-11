@@ -1,4 +1,10 @@
-import { api, formatINR, formatPct } from "@/lib/api";
+import { formatINR, formatPct } from "@/lib/api";
+import {
+  getDailyNav,
+  getHealth,
+  getMetricsSummary,
+  getPositions,
+} from "@/lib/supabase-data";
 import { NavChart } from "@/components/NavChart";
 import { PositionsTable } from "@/components/PositionsTable";
 import { CircuitBreakerBanner } from "@/components/CircuitBreakerBanner";
@@ -10,10 +16,10 @@ export const revalidate = 60;
 async function getData() {
   try {
     const [health, positions, metrics, nav] = await Promise.all([
-      api.health(),
-      api.positions(),
-      api.metricsSummary(),
-      api.dailyNav(),
+      getHealth(),
+      getPositions(),
+      getMetricsSummary(),
+      getDailyNav(),
     ]);
     return { health, positions, metrics, nav, error: null };
   } catch (err) {
@@ -39,11 +45,8 @@ export default async function DashboardPage() {
       <div className="border border-border p-16 text-center mt-16">
         <p className="text-5xl font-semibold mb-4 text-muted">API Offline</p>
         <p className="text-subtle text-sm max-w-sm mx-auto mb-6">
-          {error ?? "Could not reach the FastAPI backend. Start the API server and refresh."}
+          {error ?? "Could not reach Supabase Postgres. Check DATABASE_URL and refresh."}
         </p>
-        <code className="text-[12px] font-mono text-muted border border-border px-4 py-2">
-          docker compose up trader-api
-        </code>
       </div>
     );
   }

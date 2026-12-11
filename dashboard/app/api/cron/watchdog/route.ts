@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getPool } from "@/lib/db";
+import { assertDatabaseUrl, getPool } from "@/lib/db";
 
 export const dynamic = "force-dynamic";
 
@@ -89,6 +89,7 @@ export async function GET(request: NextRequest) {
     });
   }
 
+  assertDatabaseUrl();
   const pool = getPool();
   const { rows } = await pool.query<{ run_date: string }>(
     `SELECT run_date::text

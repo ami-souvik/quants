@@ -285,13 +285,17 @@ def put_nav(item: dict) -> None:
     cumulative_return_pct = float(item.get("cumulative_return_pct", 0.0))
     drawdown_pct = float(item.get("drawdown_pct", 0.0))
     open_positions = int(item.get("open_positions", 0))
+    nifty50_close = float(item.get("nifty50_close", 0.0))
+    nifty50_daily_return_pct = float(item.get("nifty50_daily_return_pct", 0.0))
+    total_llm_cost_usd_today = float(item.get("total_llm_cost_usd_today", 0.0))
 
     sql = """
     INSERT INTO nav_history (
         date, nav_inr, cash_inr, equity_value_inr, daily_return_pct,
-        cumulative_return_pct, drawdown_pct, open_positions, created_at
+        cumulative_return_pct, drawdown_pct, open_positions,
+        nifty50_close, nifty50_daily_return_pct, total_llm_cost_usd_today, created_at
     ) VALUES (
-        %s, %s, %s, %s, %s, %s, %s, %s, NOW()
+        %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, NOW()
     )
     ON CONFLICT (date) DO UPDATE SET
         nav_inr = EXCLUDED.nav_inr,
@@ -301,13 +305,80 @@ def put_nav(item: dict) -> None:
         cumulative_return_pct = EXCLUDED.cumulative_return_pct,
         drawdown_pct = EXCLUDED.drawdown_pct,
         open_positions = EXCLUDED.open_positions,
+        nifty50_close = EXCLUDED.nifty50_close,
+        nifty50_daily_return_pct = EXCLUDED.nifty50_daily_return_pct,
+        total_llm_cost_usd_today = EXCLUDED.total_llm_cost_usd_today,
         created_at = NOW();
     """
     with _get_connection() as conn:
         with conn.cursor() as cur:
             cur.execute(
                 sql,
-                (date_val, nav_inr, cash_inr, equity_value_inr, daily_return_pct, cumulative_return_pct, drawdown_pct, open_positions)
+                (
+                    date_val, nav_inr, cash_inr, equity_value_inr, daily_return_pct,
+                    cumulative_return_pct, drawdown_pct, open_positions,
+                    nifty50_close, nifty50_daily_return_pct, total_llm_cost_usd_today,
+                )
+            )
+        conn.commit()
+
+
+def put_portfolio_metrics(item: dict) -> None:
+    """Persist precomputed portfolio metrics & benchmark series for a run_date."""
+    settings = get_settings()
+    if settings.dry_run:
+        logger.debug("[DRY RUN] put_portfolio_metrics → %s", item.get("run_date"))
+        return
+
+    run_date = item.get("run_date") or str(date.today())
+    sql = """
+    INSERT INTO portfolio_metrics (
+        run_date, initial_capital_inr, sharpe, sortino, max_drawdown_pct,
+        current_drawdown_pct, win_rate, profit_factor, avg_win_loss_ratio,
+        total_trades, total_llm_cost_usd, days_running,
+        benchmark_comparison, agent_hit_rates, agent_cost_breakdown, created_at
+    ) VALUES (
+        %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
+        %s::jsonb, %s::jsonb, %s::jsonb, NOW()
+    )
+    ON CONFLICT (run_date) DO UPDATE SET
+        initial_capital_inr = EXCLUDED.initial_capital_inr,
+        sharpe = EXCLUDED.sharpe,
+        sortino = EXCLUDED.sortino,
+        max_drawdown_pct = EXCLUDED.max_drawdown_pct,
+        current_drawdown_pct = EXCLUDED.current_drawdown_pct,
+        win_rate = EXCLUDED.win_rate,
+        profit_factor = EXCLUDED.profit_factor,
+        avg_win_loss_ratio = EXCLUDED.avg_win_loss_ratio,
+        total_trades = EXCLUDED.total_trades,
+        total_llm_cost_usd = EXCLUDED.total_llm_cost_usd,
+        days_running = EXCLUDED.days_running,
+        benchmark_comparison = EXCLUDED.benchmark_comparison,
+        agent_hit_rates = EXCLUDED.agent_hit_rates,
+        agent_cost_breakdown = EXCLUDED.agent_cost_breakdown,
+        created_at = NOW();
+    """
+    with _get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                sql,
+                (
+                    run_date,
+                    float(item.get("initial_capital_inr", settings.initial_capital_inr)),
+                    float(item.get("sharpe", 0.0)),
+                    float(item.get("sortino", 0.0)),
+                    float(item.get("max_drawdown_pct", 0.0)),
+                    float(item.get("current_drawdown_pct", 0.0)),
+                    float(item.get("win_rate", 0.0)),
+                    float(item.get("profit_factor", 0.0)),
+                    float(item.get("avg_win_loss_ratio", 0.0)),
+                    int(item.get("total_trades", 0)),
+                    float(item.get("total_llm_cost_usd", 0.0)),
+                    int(item.get("days_running", 0)),
+                    json.dumps(_serialize_for_json(item.get("benchmark_comparison", {}))),
+                    json.dumps(_serialize_for_json(item.get("agent_hit_rates", []))),
+                    json.dumps(_serialize_for_json(item.get("agent_cost_breakdown", []))),
+                ),
             )
         conn.commit()
 

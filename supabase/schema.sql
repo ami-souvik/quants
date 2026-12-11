@@ -63,9 +63,32 @@ CREATE TABLE IF NOT EXISTS nav_history (
     cumulative_return_pct NUMERIC(8, 4) DEFAULT 0,
     drawdown_pct NUMERIC(8, 4) DEFAULT 0,
     open_positions INTEGER DEFAULT 0,
+    nifty50_close NUMERIC(12, 4) DEFAULT 0,
+    nifty50_daily_return_pct NUMERIC(8, 4) DEFAULT 0,
+    total_llm_cost_usd_today NUMERIC(10, 6) DEFAULT 0,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 CREATE INDEX IF NOT EXISTS idx_nav_history_date ON nav_history(date ASC);
+
+-- 4b. PORTFOLIO METRICS (Precomputed Sharpe, Sortino, drawdown, benchmarks, agent stats)
+CREATE TABLE IF NOT EXISTS portfolio_metrics (
+    run_date DATE PRIMARY KEY,
+    initial_capital_inr NUMERIC(14, 4) NOT NULL DEFAULT 1000000,
+    sharpe NUMERIC(10, 4) NOT NULL DEFAULT 0,
+    sortino NUMERIC(10, 4) NOT NULL DEFAULT 0,
+    max_drawdown_pct NUMERIC(8, 4) NOT NULL DEFAULT 0,
+    current_drawdown_pct NUMERIC(8, 4) NOT NULL DEFAULT 0,
+    win_rate NUMERIC(8, 4) NOT NULL DEFAULT 0,
+    profit_factor NUMERIC(10, 4) NOT NULL DEFAULT 0,
+    avg_win_loss_ratio NUMERIC(10, 4) NOT NULL DEFAULT 0,
+    total_trades INTEGER NOT NULL DEFAULT 0,
+    total_llm_cost_usd NUMERIC(10, 6) NOT NULL DEFAULT 0,
+    days_running INTEGER NOT NULL DEFAULT 0,
+    benchmark_comparison JSONB NOT NULL DEFAULT '{}'::jsonb,
+    agent_hit_rates JSONB NOT NULL DEFAULT '[]'::jsonb,
+    agent_cost_breakdown JSONB NOT NULL DEFAULT '[]'::jsonb,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
 
 -- 5. DAILY REPORTS (Comprehensive end-of-day run reports & agent outputs)
 CREATE TABLE IF NOT EXISTS daily_reports (

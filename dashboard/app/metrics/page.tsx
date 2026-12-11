@@ -4,7 +4,8 @@
  * Shows benchmark comparison, per-agent hit rates, LLM cost breakdown,
  * and a statistical significance warning.
  */
-import { api, formatPct } from "@/lib/api";
+import { formatPct } from "@/lib/api";
+import { getAnalytics, getDailyNav } from "@/lib/supabase-data";
 import { BenchmarkChart } from "@/components/BenchmarkChart";
 import { AgentHitRateChart } from "@/components/AgentHitRateChart";
 import { RefreshButton } from "@/components/RefreshButton";
@@ -18,8 +19,8 @@ export default async function MetricsPage() {
 
   try {
     [data, navData] = await Promise.all([
-      api.analytics(),
-      api.dailyNav(),
+      getAnalytics(),
+      getDailyNav(),
     ]);
   } catch (err) {
     error = err instanceof Error ? err.message : "Failed to load analytics";
