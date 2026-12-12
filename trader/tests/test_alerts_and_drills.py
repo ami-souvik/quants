@@ -159,3 +159,23 @@ class TestLedgerPropertiesAndKillSwitch:
         fill = execute_exit(ledger, pos, trig)
         assert fill is not None
         assert ledger.cash_inr >= 0
+
+
+def test_alert_kinds_emitted_from_expected_modules():
+    from pathlib import Path
+    root = Path(__file__).resolve().parent.parent
+    expected = {
+        "FILL_BUY": root / "orchestration" / "steps" / "settle_orders.py",
+        "ORDER_EXPIRED": root / "orchestration" / "steps" / "settle_orders.py",
+        "STOP_HIT": root / "orchestration" / "steps" / "exits_step.py",
+        "TARGET_HIT": root / "orchestration" / "steps" / "exits_step.py",
+        "TIME_EXIT": root / "orchestration" / "steps" / "exits_step.py",
+        "CIRCUIT_BREAKER": root / "orchestration" / "steps" / "mark.py",
+        "WEEKLY_LOSS_BRAKE": root / "orchestration" / "steps" / "mark.py",
+        "DATA_STALE": root / "orchestration" / "steps" / "preflight.py",
+        "DIGEST_POST_CLOSE": root / "orchestration" / "steps" / "publish.py",
+        "DIGEST_PRE_MARKET": root / "pre_market.py",
+        "WEEKLY_REVIEW": root / "weekly_review.py",
+    }
+    for kind, path in expected.items():
+        assert kind in path.read_text(encoding="utf-8"), f"{kind} missing from {path}"
