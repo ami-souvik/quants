@@ -548,3 +548,459 @@ def list_log_sessions(date_str: str) -> list[dict]:
                 }
                 for r in rows
             ]
+
+
+# ─── Autopilot v1 Tables (Profile, Watchlist, Research, Gate, Orders, Alerts, Review) ───
+
+def _inst(instance_id: str | None = None) -> str:
+    return instance_id or get_settings().instance_id
+
+
+def get_profile(instance_id: str | None = None) -> dict | None:
+    sql = "SELECT * FROM profile WHERE instance_id = %s;"
+    with _get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(sql, (_inst(instance_id),))
+            row = cur.fetchone()
+            return _serialize_for_json(row) if row else None
+
+
+def upsert_profile(data: dict, instance_id: str | None = None) -> dict:
+    inst = _inst(instance_id)
+    settings = get_settings()
+    if settings.dry_run:
+        return {**data, "instance_id": inst}
+    sql = """
+    INSERT INTO profile (
+        instance_id, horizon, risk_pct, max_positions, capital_inr,
+        autopilot_enabled, slack_enabled, updated_at
+    ) VALUES (%s, %s, %s, %s, %s, %s, %s, NOW())
+    ON CONFLICT (instance_id) DO UPDATE SET
+        horizon = EXCLUDED.horizon,
+        risk_pct = EXCLUDED.risk_pct,
+        max_positions = EXCLUDED.max_positions,
+        capital_inr = EXCLUDED.capital_inr,
+        autopilot_enabled = EXCLUDED.autopilot_enabled,
+        slack_enabled = EXCLUDED.slack_enabled,
+        updated_at = NOW()
+    RETURNING *;
+    """
+    with _get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                sql,
+                (
+                    inst,
+                    data.get("horizon", "swing"),
+                    float(data.get("risk_pct", 0.01)),
+                    int(data.get("max_positions", 5)),
+                    float(data.get("capital_inr", 1_000_000.0)),
+                    bool(data.get("autopilot_enabled", True)),
+                    bool(data.get("slack_enabled", False)),
+                ),
+            )
+            row = cur.fetchone()
+        conn.commit()
+    return _serialize_for_json(row)
+
+
+def set_autopilot_enabled(enabled: bool, instance_id: str | None = None) -> dict:
+    inst = _inst(instance_id)
+    sql = """
+    INSERT INTO profile (instance_id, autopilot_enabled, updated_at)
+    VALUES (%s, %s, NOW())
+    ON CONFLICT (instance_id) DO UPDATE SET
+        autopilot_enabled = EXCLUDED.autopilot_enabled,
+        updated_at = NOW()
+    RETURNING *;
+    """
+    with _get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(sql, (inst, bool(enabled)))
+            row = cur.fetchone()
+        conn.commit()
+    return _serialize_for_json(row)
+
+
+def put_watchlist_entry(item: dict, instance_id: str | None = None) -> None:
+    if get_settings().dry_run:
+        return
+    inst = _inst(instance_id)
+    sql = """
+    INSERT INTO watchlist_entries (
+        instance_id, date, symbol, name, sector, trigger, watch_out,
+        already_ran, score, label, status, skip_reasons, sources
+    ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s::jsonb)
+    ON CONFLICT (instance_id, date, symbol) DO UPDATE SET
+        name = EXCLUDED.name,
+        sector = EXCLUDED.sector,
+        trigger = EXCLUDED.trigger,
+        watch_out = EXCLUDED.watch_out,
+        already_ran = EXCLUDED.already_ran,
+        score = EXCLUDED.score,
+        label = EXCLUDED.label,
+        status = EXCLUDED.status,
+        skip_reasons = EXCLUDED.skip_reasons,
+        sources = EXCLUDED.sources;
+    """
+    with _get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                sql,
+                (
+                    inst,
+                    item["date"],
+                    item["symbol"].upper(),
+                    item.get("name", ""),
+                    item.get("sector", ""),
+                    item.get("trigger", ""),
+                    item.get("watch_out", ""),
+                    bool(item.get("already_ran", False)),
+                    float(item.get("score", 0.0)),
+                    item.get("label", "Avoid for now"),
+                    item.get("status", "SKIPPED"),
+                    json.dumps(_serialize_for_json(item.get("skip_reasons", []))),
+                    json.dumps(_serialize_for_json(item.get("sources", []))),
+                ),
+            )
+        conn.commit()
+
+
+def get_watchlist(date_str: str | None = None, instance_id: str | None = None) -> list[dict]:
+    inst = _inst(instance_id)
+    with _get_connection() as conn:
+        with conn.cursor() as cur:
+            if date_str:
+                cur.execute(
+                    "SELECT * FROM watchlist_entries WHERE instance_id = %s AND date = %s ORDER BY score DESC, symbol ASC;",
+                    (inst, date_str),
+                )
+            else:
+                cur.execute(
+                    """
+                    SELECT * FROM watchlist_entries
+                    WHERE instance_id = %s AND date = (
+                        SELECT MAX(date) FROM watchlist_entries WHERE instance_id = %s
+                    )
+                    ORDER BY score DESC, symbol ASC;
+                    """,
+                    (inst, inst),
+                )
+            rows = cur.fetchall()
+            return [_serialize_for_json(r) for r in rows]
+
+
+def put_research_report(item: dict, instance_id: str | None = None) -> None:
+    if get_settings().dry_run:
+        return
+    inst = _inst(instance_id)
+    sql = """
+    INSERT INTO research_reports (
+        instance_id, date, symbol, thesis, risks, scores, levels, sources, raw_agents
+    ) VALUES (%s, %s, %s, %s::jsonb, %s::jsonb, %s::jsonb, %s::jsonb, %s::jsonb, %s::jsonb)
+    ON CONFLICT (instance_id, date, symbol) DO UPDATE SET
+        thesis = EXCLUDED.thesis,
+        risks = EXCLUDED.risks,
+        scores = EXCLUDED.scores,
+        levels = EXCLUDED.levels,
+        sources = EXCLUDED.sources,
+        raw_agents = EXCLUDED.raw_agents;
+    """
+    with _get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                sql,
+                (
+                    inst,
+                    item["date"],
+                    item["symbol"].upper(),
+                    json.dumps(_serialize_for_json(item.get("thesis", []))),
+                    json.dumps(_serialize_for_json(item.get("risks", []))),
+                    json.dumps(_serialize_for_json(item.get("scores", {}))),
+                    json.dumps(_serialize_for_json(item.get("levels", {}))),
+                    json.dumps(_serialize_for_json(item.get("sources", []))),
+                    json.dumps(_serialize_for_json(item.get("raw_agents", {}))),
+                ),
+            )
+        conn.commit()
+
+
+def get_research_report(symbol: str, date_str: str | None = None, instance_id: str | None = None) -> dict | None:
+    inst = _inst(instance_id)
+    with _get_connection() as conn:
+        with conn.cursor() as cur:
+            if date_str:
+                cur.execute(
+                    "SELECT * FROM research_reports WHERE instance_id = %s AND symbol = %s AND date = %s;",
+                    (inst, symbol.upper(), date_str),
+                )
+            else:
+                cur.execute(
+                    "SELECT * FROM research_reports WHERE instance_id = %s AND symbol = %s ORDER BY date DESC LIMIT 1;",
+                    (inst, symbol.upper()),
+                )
+            row = cur.fetchone()
+            return _serialize_for_json(row) if row else None
+
+
+def put_gate_result(item: dict, instance_id: str | None = None) -> None:
+    if get_settings().dry_run:
+        return
+    inst = _inst(instance_id)
+    sql = """
+    INSERT INTO gate_results (
+        instance_id, date, symbol, rules, outcome, failing_rules
+    ) VALUES (%s, %s, %s, %s::jsonb, %s, %s::jsonb)
+    ON CONFLICT (instance_id, date, symbol) DO UPDATE SET
+        rules = EXCLUDED.rules,
+        outcome = EXCLUDED.outcome,
+        failing_rules = EXCLUDED.failing_rules;
+    """
+    with _get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                sql,
+                (
+                    inst,
+                    item["date"],
+                    item["symbol"].upper(),
+                    json.dumps(_serialize_for_json(item.get("rules", []))),
+                    item.get("outcome", "SKIPPED"),
+                    json.dumps(_serialize_for_json(item.get("failing_rules", []))),
+                ),
+            )
+        conn.commit()
+
+
+def get_gate_result(symbol: str, date_str: str | None = None, instance_id: str | None = None) -> dict | None:
+    inst = _inst(instance_id)
+    with _get_connection() as conn:
+        with conn.cursor() as cur:
+            if date_str:
+                cur.execute(
+                    "SELECT * FROM gate_results WHERE instance_id = %s AND symbol = %s AND date = %s;",
+                    (inst, symbol.upper(), date_str),
+                )
+            else:
+                cur.execute(
+                    "SELECT * FROM gate_results WHERE instance_id = %s AND symbol = %s ORDER BY date DESC LIMIT 1;",
+                    (inst, symbol.upper()),
+                )
+            row = cur.fetchone()
+            return _serialize_for_json(row) if row else None
+
+
+def put_pending_order(order: dict, instance_id: str | None = None) -> None:
+    if get_settings().dry_run:
+        return
+    inst = _inst(instance_id)
+    sql = """
+    INSERT INTO pending_orders (
+        instance_id, created_date, symbol, qty, entry_low, entry_high, stop,
+        target1, target2, horizon_days, sector, kill_conditions, thesis_summary, score, status
+    ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s, %s, %s)
+    ON CONFLICT (instance_id, created_date, symbol) DO UPDATE SET
+        qty = EXCLUDED.qty,
+        entry_low = EXCLUDED.entry_low,
+        entry_high = EXCLUDED.entry_high,
+        stop = EXCLUDED.stop,
+        target1 = EXCLUDED.target1,
+        target2 = EXCLUDED.target2,
+        horizon_days = EXCLUDED.horizon_days,
+        status = EXCLUDED.status,
+        updated_at = NOW();
+    """
+    with _get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                sql,
+                (
+                    inst,
+                    order["created_date"],
+                    order["symbol"].upper(),
+                    int(order["qty"]),
+                    float(order["entry_low"]),
+                    float(order["entry_high"]),
+                    float(order["stop"]),
+                    float(order["target1"]),
+                    float(order.get("target2", 0.0)),
+                    int(order.get("horizon_days", 5)),
+                    order.get("sector", ""),
+                    json.dumps(_serialize_for_json(order.get("kill_conditions", []))),
+                    order.get("thesis_summary", ""),
+                    float(order.get("score", 0.0)),
+                    order.get("status", "QUEUED"),
+                ),
+            )
+        conn.commit()
+
+
+def get_pending_orders(status: str = "QUEUED", instance_id: str | None = None) -> list[dict]:
+    inst = _inst(instance_id)
+    sql = "SELECT * FROM pending_orders WHERE instance_id = %s AND status = %s ORDER BY created_date DESC, score DESC;"
+    with _get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(sql, (inst, status))
+            return [_serialize_for_json(r) for r in cur.fetchall()]
+
+
+def update_pending_order_status(
+    order_id: int,
+    status: str,
+    expiry_reason: str | None = None,
+    filled_date: str | None = None,
+    filled_price: float | None = None,
+) -> None:
+    if get_settings().dry_run:
+        return
+    sql = """
+    UPDATE pending_orders
+    SET status = %s, expiry_reason = %s, filled_date = %s, filled_price = %s, updated_at = NOW()
+    WHERE id = %s;
+    """
+    with _get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(sql, (status, expiry_reason, filled_date, filled_price, order_id))
+        conn.commit()
+
+
+def insert_alert(
+    *,
+    kind: str,
+    severity: str,
+    dedupe_key: str,
+    payload: dict,
+    delivered: bool = False,
+    error: str | None = None,
+    instance_id: str | None = None,
+) -> bool:
+    """Insert alert if dedupe_key is new. Returns True if inserted, False if duplicate."""
+    if get_settings().dry_run:
+        return True
+    inst = _inst(instance_id)
+    sql = """
+    INSERT INTO alerts (instance_id, kind, severity, dedupe_key, payload, delivered, error)
+    VALUES (%s, %s, %s, %s, %s::jsonb, %s, %s)
+    ON CONFLICT (dedupe_key) DO NOTHING
+    RETURNING id;
+    """
+    with _get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(sql, (inst, kind, severity, dedupe_key, json.dumps(_serialize_for_json(payload)), delivered, error))
+            row = cur.fetchone()
+        conn.commit()
+    return row is not None
+
+
+def update_alert_delivery(dedupe_key: str, delivered: bool, error: str | None = None) -> None:
+    if get_settings().dry_run:
+        return
+    sql = "UPDATE alerts SET delivered = %s, error = %s WHERE dedupe_key = %s;"
+    with _get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(sql, (delivered, error, dedupe_key))
+        conn.commit()
+
+
+def get_recent_alerts(limit: int = 10, instance_id: str | None = None) -> list[dict]:
+    inst = _inst(instance_id)
+    sql = "SELECT * FROM alerts WHERE instance_id = %s ORDER BY created_at DESC LIMIT %s;"
+    with _get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(sql, (inst, limit))
+            return [_serialize_for_json(r) for r in cur.fetchall()]
+
+
+def get_closed_positions(instance_id: str | None = None) -> list[dict]:
+    inst = _inst(instance_id)
+    sql = "SELECT * FROM positions WHERE instance_id = %s AND is_closed = TRUE ORDER BY exit_date DESC NULLS LAST;"
+    with _get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(sql, (inst,))
+            return [_serialize_for_json(r) for r in cur.fetchall()]
+
+
+def insert_lesson(week_start: str, text: str, supporting_stats: dict, instance_id: str | None = None) -> None:
+    if get_settings().dry_run:
+        return
+    inst = _inst(instance_id)
+    sql = "INSERT INTO lessons (instance_id, week_start, text, supporting_stats) VALUES (%s, %s, %s, %s::jsonb);"
+    with _get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(sql, (inst, week_start, text, json.dumps(_serialize_for_json(supporting_stats))))
+        conn.commit()
+
+
+def get_lessons(limit: int = 10, instance_id: str | None = None) -> list[dict]:
+    inst = _inst(instance_id)
+    sql = "SELECT * FROM lessons WHERE instance_id = %s ORDER BY created_at DESC LIMIT %s;"
+    with _get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(sql, (inst, limit))
+            return [_serialize_for_json(r) for r in cur.fetchall()]
+
+
+def insert_rule_proposal(key: str, current_value: str, proposed_value: str, rationale: str, instance_id: str | None = None) -> None:
+    if get_settings().dry_run:
+        return
+    inst = _inst(instance_id)
+    sql = "INSERT INTO rule_proposals (instance_id, key, current_value, proposed_value, rationale) VALUES (%s, %s, %s, %s, %s);"
+    with _get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(sql, (inst, key, str(current_value), str(proposed_value), rationale))
+        conn.commit()
+
+
+def get_rule_proposals(instance_id: str | None = None) -> list[dict]:
+    inst = _inst(instance_id)
+    sql = "SELECT * FROM rule_proposals WHERE instance_id = %s ORDER BY created_at DESC;"
+    with _get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(sql, (inst,))
+            return [_serialize_for_json(r) for r in cur.fetchall()]
+
+
+def decide_rule_proposal(proposal_id: int, decision: str, instance_id: str | None = None) -> dict | None:
+    """Approve or reject a rule proposal. Only whitelisted keys write to rule_overrides."""
+    from trader.config.rules import WHITELISTED_OVERRIDE_KEYS
+
+    inst = _inst(instance_id)
+    status = "APPROVED" if decision.upper() == "APPROVE" else "REJECTED"
+    with _get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                UPDATE rule_proposals
+                SET status = %s, decided_at = NOW()
+                WHERE id = %s AND instance_id = %s
+                RETURNING *;
+                """,
+                (status, proposal_id, inst),
+            )
+            row = cur.fetchone()
+            if not row:
+                return None
+            if status == "APPROVED":
+                if row["key"] not in WHITELISTED_OVERRIDE_KEYS:
+                    raise ValueError(f"Key '{row['key']}' is not whitelisted for rule overrides.")
+                cur.execute(
+                    """
+                    INSERT INTO rule_overrides (instance_id, key, value, approved_at)
+                    VALUES (%s, %s, %s, NOW())
+                    ON CONFLICT (instance_id, key) DO UPDATE SET
+                        value = EXCLUDED.value,
+                        approved_at = NOW();
+                    """,
+                    (inst, row["key"], row["proposed_value"]),
+                )
+        conn.commit()
+    return _serialize_for_json(row)
+
+
+def get_rule_overrides(instance_id: str | None = None) -> dict[str, str]:
+    inst = _inst(instance_id)
+    sql = "SELECT key, value FROM rule_overrides WHERE instance_id = %s;"
+    with _get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(sql, (inst,))
+            return {r["key"]: r["value"] for r in cur.fetchall()}

@@ -26,7 +26,19 @@ from trader.logging_config import setup_logging
 
 setup_logging()
 
-from trader.api.routes import decisions, health, logs, metrics, positions, report
+from trader.api.routes import (
+    alerts,
+    decisions,
+    health,
+    logs,
+    metrics,
+    orders,
+    positions,
+    profile,
+    report,
+    review,
+    watchlist,
+)
 from trader.config.settings import get_settings
 
 logger = logging.getLogger(__name__)
@@ -121,6 +133,11 @@ app.include_router(decisions.router, dependencies=[_auth])
 app.include_router(metrics.router,   dependencies=[_auth])
 app.include_router(logs.router,      dependencies=[_auth])
 app.include_router(report.router,    dependencies=[_auth])
+app.include_router(profile.router,   dependencies=[_auth])
+app.include_router(watchlist.router, dependencies=[_auth])
+app.include_router(orders.router,    dependencies=[_auth])
+app.include_router(alerts.router,    dependencies=[_auth])
+app.include_router(review.router,    dependencies=[_auth])
 
 
 # ─── Root & Health aliases ───────────────────────────────────────────────────

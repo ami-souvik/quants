@@ -33,10 +33,12 @@ export function PositionsTable({ positions, openCount, maxPositions }: Props) {
           <TableRow>
             <TableHead>Ticker</TableHead>
             <TableHead align="right">Qty</TableHead>
-            <TableHead align="right">Entry</TableHead>
+            <TableHead align="right">Filled at</TableHead>
+            <TableHead align="right">Last</TableHead>
             <TableHead align="right">Stop</TableHead>
             <TableHead align="right">Target</TableHead>
-            <TableHead align="right">Time</TableHead>
+            <TableHead align="right">Held</TableHead>
+            <TableHead align="right">Status</TableHead>
             <TableHead align="right">Unreal. P&amp;L</TableHead>
           </TableRow>
         </TableHeader>
@@ -44,6 +46,11 @@ export function PositionsTable({ positions, openCount, maxPositions }: Props) {
           {positions.map((pos) => {
             const pnl = pos.unrealized_pnl_pct;
             const pnlPositive = pnl !== null && pnl >= 0;
+            const extPos = pos as PositionResponse & {
+              status?: string;
+              entry_fill_date?: string | null;
+            };
+            const statusText = (extPos.status ?? "OPEN").replace(/_/g, " ");
 
             return (
               <TableRow key={pos.ticker}>
@@ -51,15 +58,23 @@ export function PositionsTable({ positions, openCount, maxPositions }: Props) {
                   <div className="font-mono text-[13px] font-semibold text-[#101010]">
                     {pos.ticker}
                   </div>
-                  <div className="mt-0.5 text-[11px] text-[#8a8a8a]">
-                    MIS · LONG
+                  <div className="mt-0.5 text-[11px] text-[#616161]">
+                    CNC · LONG{pos.sector ? ` · ${pos.sector}` : ""}
                   </div>
                 </TableCell>
                 <TableCell align="right" numeric>
                   {pos.qty}
                 </TableCell>
                 <TableCell align="right" numeric>
-                  ₹{pos.avg_price.toLocaleString("en-IN", { maximumFractionDigits: 2 })}
+                  <div>₹{pos.avg_price.toLocaleString("en-IN", { maximumFractionDigits: 2 })}</div>
+                  {extPos.entry_fill_date && (
+                    <div className="text-[11px] text-[#616161] font-mono">{extPos.entry_fill_date}</div>
+                  )}
+                </TableCell>
+                <TableCell align="right" numeric>
+                  {pos.current_price != null
+                    ? `₹${pos.current_price.toLocaleString("en-IN", { maximumFractionDigits: 2 })}`
+                    : "—"}
                 </TableCell>
                 <TableCell align="right" numeric className="text-[#616161]">
                   ₹{pos.stop_loss_price.toLocaleString("en-IN", { maximumFractionDigits: 2 })}
@@ -69,9 +84,13 @@ export function PositionsTable({ positions, openCount, maxPositions }: Props) {
                 </TableCell>
                 <TableCell align="right" numeric>
                   <div className="font-mono text-xs text-[#101010]">
-                    {(pos as unknown as { entry_time_ist?: string }).entry_time_ist ?? "09:20"}
+                    {pos.days_held}d / {pos.horizon_days}d
                   </div>
-                  <div className="text-[11px] text-[#8a8a8a]">→ 15:15</div>
+                </TableCell>
+                <TableCell align="right">
+                  <Badge tone={statusText === "OPEN" ? "info" : statusText.includes("TARGET") ? "success" : "warning"}>
+                    {statusText}
+                  </Badge>
                 </TableCell>
                 <TableCell align="right" numeric>
                   {pnl !== null ? (

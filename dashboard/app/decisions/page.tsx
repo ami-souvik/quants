@@ -39,10 +39,10 @@ export default async function DecisionsPage({ searchParams }: Props) {
         title="Decision Log"
         subtitle="5-agent pipeline outputs for all 15 tickers"
         actions={
-          <>
+          <div className="flex gap-2">
             <DecisionsDatePicker selectedDate={selectedDate} />
             <RefreshButton />
-          </>
+          </div>
         }
       />
 

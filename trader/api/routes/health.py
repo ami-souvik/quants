@@ -53,6 +53,16 @@ def get_health() -> HealthResponse:
     except Exception as exc:
         logger.warning("Health check: PostgreSQL unavailable — %s", exc)
 
+    autopilot_enabled = settings.autopilot_enabled
+    queued_orders_count = 0
+    try:
+        prof = postgres.get_profile()
+        if prof is not None:
+            autopilot_enabled = bool(autopilot_enabled and prof.get("autopilot_enabled", True))
+        queued_orders_count = len(postgres.get_pending_orders(status="QUEUED"))
+    except Exception as exc:
+        logger.debug("Health check profile/orders lookup skipped: %s", exc)
+
     return HealthResponse(
         status="OK",
         last_run=last_run,
@@ -60,4 +70,7 @@ def get_health() -> HealthResponse:
         circuit_breakers_active=circuit_breakers,
         daily_llm_cost_usd=daily_llm_cost,
         environment=settings.environment,
+        autopilot_enabled=autopilot_enabled,
+        queued_orders_count=queued_orders_count,
+        instance_id=settings.instance_id,
     )

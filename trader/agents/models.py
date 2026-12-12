@@ -100,7 +100,7 @@ class PMDecision(BaseModel):
     quantity_shares: int = Field(ge=0)
     estimated_trade_value_inr: float = Field(ge=0.0)
     product_type: ProductType = "CNC"
-    horizon_days: int = Field(ge=1, le=5)
+    horizon_days: int = Field(ge=1)
     target_price: float = Field(ge=0.0)
     stop_loss_price: float = Field(ge=0.0)
     confidence: float = Field(ge=0.0, le=1.0)
@@ -153,3 +153,69 @@ class TokenUsage(BaseModel):
     cached_tokens: int = 0       # tokens served from cache (cheap read)
     cache_write_tokens: int = 0  # tokens written to cache (one-time creation cost)
     cost_usd: float = 0.0
+
+
+# ── Scorecard (WS5) ───────────────────────────────────────────────────────────
+
+ScorecardLabel = Literal["Strong interest", "Watchlist", "Avoid for now"]
+
+
+class ScorecardDimension(BaseModel):
+    score: float = Field(ge=1.0, le=5.0)
+    reason: str
+
+
+class ThesisBullet(BaseModel):
+    claim: str
+    source_url: str = "unverified"
+    as_of_date: str = ""
+
+
+class ScorecardOutput(BaseModel):
+    ticker: str
+    business_quality: ScorecardDimension
+    growth: ScorecardDimension
+    balance_sheet: ScorecardDimension
+    valuation: ScorecardDimension
+    technical_setup: ScorecardDimension
+    catalyst_context: ScorecardDimension
+    thesis: list[ThesisBullet] = Field(default_factory=list, max_length=3)
+    risks: list[str] = Field(default_factory=list)
+    invalidation: list[str] = Field(default_factory=list)
+    weighted_total: float = 0.0
+    label: ScorecardLabel = "Avoid for now"
+
+    @model_validator(mode="after")
+    def compute_weighted_score_and_label(self) -> "ScorecardOutput":
+        total = (
+            self.business_quality.score * 0.20
+            + self.growth.score * 0.20
+            + self.balance_sheet.score * 0.15
+            + self.valuation.score * 0.20
+            + self.technical_setup.score * 0.15
+            + self.catalyst_context.score * 0.10
+        )
+        self.weighted_total = round(total, 2)
+        if self.weighted_total >= 4.0:
+            self.label = "Strong interest"
+        elif self.weighted_total >= 3.0:
+            self.label = "Watchlist"
+        else:
+            self.label = "Avoid for now"
+        return self
+
+
+def scorecard_fallback(ticker: str) -> ScorecardOutput:
+    dim = ScorecardDimension(score=1.0, reason="Unverified / schema fallback")
+    return ScorecardOutput(
+        ticker=ticker,
+        business_quality=dim,
+        growth=dim,
+        balance_sheet=dim,
+        valuation=dim,
+        technical_setup=dim,
+        catalyst_context=dim,
+        thesis=[],
+        risks=["Research scorecard unavailable due to schema/API failure."],
+        invalidation=["Do not enter without verified research."],
+    )

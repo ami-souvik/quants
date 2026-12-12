@@ -659,3 +659,297 @@ export async function getDailyReport(
     tickers: Array.isArray(row.tickers) ? row.tickers : [],
   };
 }
+
+
+// ─── Autopilot v1 Queries ─────────────────────────────────────────────────────
+
+const INSTANCE_ID = process.env.INSTANCE_ID ?? "main";
+
+export async function getProfile(): Promise<import("@/lib/api").InvestorProfile> {
+  assertDatabaseUrl();
+  const pool = getPool();
+  const { rows } = await pool.query(
+    `SELECT instance_id, horizon, risk_pct, max_positions, capital_inr,
+            autopilot_enabled, slack_enabled, updated_at
+     FROM profile WHERE instance_id = $1 LIMIT 1`,
+    [INSTANCE_ID]
+  );
+  const row = rows[0];
+  if (!row) {
+    return {
+      instance_id: INSTANCE_ID,
+      exists: false,
+      horizon: "swing",
+      risk_pct: 0.01,
+      max_positions: MAX_POSITIONS,
+      capital_inr: INITIAL_CAPITAL,
+      autopilot_enabled: true,
+      slack_enabled: false,
+      updated_at: null,
+    };
+  }
+  return {
+    instance_id: row.instance_id,
+    exists: true,
+    horizon: row.horizon,
+    risk_pct: num(row.risk_pct, 0.01),
+    max_positions: num(row.max_positions, MAX_POSITIONS),
+    capital_inr: num(row.capital_inr, INITIAL_CAPITAL),
+    autopilot_enabled: Boolean(row.autopilot_enabled),
+    slack_enabled: Boolean(row.slack_enabled),
+    updated_at:
+      row.updated_at instanceof Date ? row.updated_at.toISOString() : row.updated_at,
+  };
+}
+
+export async function getWatchlist(
+  dateStr?: string
+): Promise<import("@/lib/api").WatchlistResponse> {
+  assertDatabaseUrl();
+  const pool = getPool();
+  const { rows } = dateStr
+    ? await pool.query(
+        `SELECT date::text, symbol, name, sector, trigger, watch_out, already_ran,
+                score, label, status, skip_reasons, sources
+         FROM watchlist_entries
+         WHERE instance_id = $1 AND date = $2::date
+         ORDER BY score DESC, symbol ASC`,
+        [INSTANCE_ID, dateStr]
+      )
+    : await pool.query(
+        `SELECT date::text, symbol, name, sector, trigger, watch_out, already_ran,
+                score, label, status, skip_reasons, sources
+         FROM watchlist_entries
+         WHERE instance_id = $1
+           AND date = (SELECT MAX(date) FROM watchlist_entries WHERE instance_id = $1)
+         ORDER BY score DESC, symbol ASC`,
+        [INSTANCE_ID]
+      );
+
+  const entries: import("@/lib/api").WatchlistEntry[] = rows.map((r) => ({
+    date: r.date,
+    symbol: r.symbol,
+    name: r.name ?? "",
+    sector: r.sector ?? "",
+    trigger: r.trigger ?? "",
+    watch_out: r.watch_out ?? "",
+    already_ran: Boolean(r.already_ran),
+    score: num(r.score, 0),
+    label: r.label ?? "Avoid for now",
+    status: r.status ?? "SKIPPED",
+    skip_reasons: Array.isArray(r.skip_reasons) ? r.skip_reasons : [],
+    sources: Array.isArray(r.sources) ? r.sources : [],
+  }));
+
+  return {
+    date: entries[0]?.date ?? dateStr ?? null,
+    entries,
+  };
+}
+
+export async function getStockDeepDive(
+  symbol: string,
+  dateStr?: string
+): Promise<import("@/lib/api").StockDeepDiveResponse> {
+  assertDatabaseUrl();
+  const pool = getPool();
+  const sym = symbol.trim().toUpperCase();
+
+  const resQuery = dateStr
+    ? await pool.query(
+        `SELECT date::text, thesis, risks, scores, levels, sources, raw_agents
+         FROM research_reports
+         WHERE instance_id = $1 AND symbol = $2 AND date = $3::date LIMIT 1`,
+        [INSTANCE_ID, sym, dateStr]
+      )
+    : await pool.query(
+        `SELECT date::text, thesis, risks, scores, levels, sources, raw_agents
+         FROM research_reports
+         WHERE instance_id = $1 AND symbol = $2 ORDER BY date DESC LIMIT 1`,
+        [INSTANCE_ID, sym]
+      );
+
+  const gateQuery = dateStr
+    ? await pool.query(
+        `SELECT date::text, rules, outcome, failing_rules
+         FROM gate_results
+         WHERE instance_id = $1 AND symbol = $2 AND date = $3::date LIMIT 1`,
+        [INSTANCE_ID, sym, dateStr]
+      )
+    : await pool.query(
+        `SELECT date::text, rules, outcome, failing_rules
+         FROM gate_results
+         WHERE instance_id = $1 AND symbol = $2 ORDER BY date DESC LIMIT 1`,
+        [INSTANCE_ID, sym]
+      );
+
+  const wlQuery = await pool.query(
+    `SELECT name, sector FROM watchlist_entries
+     WHERE instance_id = $1 AND symbol = $2 ORDER BY date DESC LIMIT 1`,
+    [INSTANCE_ID, sym]
+  );
+
+  const rRow = resQuery.rows[0] ?? null;
+  const gRow = gateQuery.rows[0] ?? null;
+  const wlRow = wlQuery.rows[0] ?? null;
+
+  return {
+    symbol: sym,
+    name: wlRow?.name ?? sym,
+    sector: wlRow?.sector ?? "",
+    date: rRow?.date ?? gRow?.date ?? dateStr ?? null,
+    research: rRow
+      ? {
+          thesis: rRow.thesis ?? [],
+          risks: rRow.risks ?? [],
+          scores: rRow.scores ?? {},
+          levels: rRow.levels ?? {},
+          sources: rRow.sources ?? [],
+          raw_agents: rRow.raw_agents ?? {},
+        }
+      : null,
+    gate: gRow
+      ? {
+          outcome: gRow.outcome ?? "SKIPPED",
+          rules: Array.isArray(gRow.rules) ? gRow.rules : [],
+          failing_rules: Array.isArray(gRow.failing_rules) ? gRow.failing_rules : [],
+        }
+      : null,
+  };
+}
+
+export async function getPendingOrders(): Promise<import("@/lib/api").PendingOrder[]> {
+  assertDatabaseUrl();
+  const pool = getPool();
+  const { rows } = await pool.query(
+    `SELECT id, created_date::text, symbol, qty, entry_low, entry_high, stop,
+            target1, target2, horizon_days, sector, thesis_summary, score, status, expiry_reason
+     FROM pending_orders
+     WHERE instance_id = $1 AND status = 'QUEUED'
+     ORDER BY created_date DESC, score DESC`,
+    [INSTANCE_ID]
+  );
+  return rows.map((r) => ({
+    id: r.id,
+    created_date: r.created_date,
+    symbol: r.symbol,
+    qty: num(r.qty, 0),
+    entry_low: num(r.entry_low, 0),
+    entry_high: num(r.entry_high, 0),
+    stop: num(r.stop, 0),
+    target1: num(r.target1, 0),
+    target2: num(r.target2, 0),
+    horizon_days: num(r.horizon_days, 5),
+    sector: r.sector ?? "",
+    thesis_summary: r.thesis_summary ?? "",
+    score: num(r.score, 0),
+    status: r.status ?? "QUEUED",
+    expiry_reason: r.expiry_reason ?? null,
+  }));
+}
+
+export async function getRecentAlerts(
+  limit = 10
+): Promise<import("@/lib/api").AlertItem[]> {
+  assertDatabaseUrl();
+  const pool = getPool();
+  const { rows } = await pool.query(
+    `SELECT id, created_at, kind, severity, dedupe_key, payload, delivered, error
+     FROM alerts
+     WHERE instance_id = $1
+     ORDER BY created_at DESC LIMIT $2`,
+    [INSTANCE_ID, limit]
+  );
+  return rows.map((r) => ({
+    id: r.id,
+    created_at:
+      r.created_at instanceof Date ? r.created_at.toISOString() : r.created_at,
+    kind: r.kind,
+    severity: r.severity ?? "INFO",
+    dedupe_key: r.dedupe_key,
+    payload: r.payload ?? {},
+    delivered: Boolean(r.delivered),
+    error: r.error ?? null,
+  }));
+}
+
+export async function getReviewSummary(): Promise<import("@/lib/api").ReviewSummaryResponse> {
+  assertDatabaseUrl();
+  const pool = getPool();
+  const [closedRes, lessonsRes, propsRes, navRes] = await Promise.all([
+    pool.query(
+      `SELECT realised_pnl_inr, r_multiple FROM positions
+       WHERE instance_id = $1 AND is_closed = TRUE`,
+      [INSTANCE_ID]
+    ),
+    pool.query(
+      `SELECT id, week_start::text, text, supporting_stats, created_at
+       FROM lessons WHERE instance_id = $1 ORDER BY created_at DESC LIMIT 10`,
+      [INSTANCE_ID]
+    ),
+    pool.query(
+      `SELECT id, key, current_value, proposed_value, rationale, status, created_at, decided_at
+       FROM rule_proposals WHERE instance_id = $1 ORDER BY created_at DESC`,
+      [INSTANCE_ID]
+    ),
+    pool.query(
+      `SELECT cumulative_return_pct, nifty50_close
+       FROM nav_history WHERE instance_id = $1 ORDER BY date ASC`,
+      [INSTANCE_ID]
+    ),
+  ]);
+
+  const closed = closedRes.rows;
+  const n = closed.length;
+  const wins = closed.filter((r) => num(r.realised_pnl_inr, 0) > 0).length;
+  const hitRate = n > 0 ? Math.round((wins / n) * 1000) / 10 : 0;
+  const avgR =
+    n > 0
+      ? Math.round(
+          (closed.reduce((acc, r) => acc + num(r.r_multiple, 0), 0) / n) * 100
+        ) / 100
+      : 0;
+
+  const navRows = navRes.rows;
+  const portRet =
+    navRows.length > 0
+      ? num(navRows[navRows.length - 1].cumulative_return_pct, 0)
+      : 0;
+  let niftyRet = 0;
+  if (navRows.length >= 2) {
+    const startN = num(navRows[0].nifty50_close, 0);
+    const endN = num(navRows[navRows.length - 1].nifty50_close, 0);
+    if (startN > 0 && endN > 0) {
+      niftyRet = Math.round(((endN - startN) / startN) * 10000) / 100;
+    }
+  }
+
+  return {
+    closed_trades: n,
+    sample_target: 50,
+    hit_rate_pct: hitRate,
+    avg_r: avgR,
+    portfolio_return_pct: Math.round(portRet * 100) / 100,
+    nifty_return_pct: niftyRet,
+    lessons: lessonsRes.rows.map((r) => ({
+      id: r.id,
+      week_start: r.week_start,
+      text: r.text,
+      supporting_stats: r.supporting_stats ?? {},
+      created_at:
+        r.created_at instanceof Date ? r.created_at.toISOString() : r.created_at,
+    })),
+    proposals: propsRes.rows.map((r) => ({
+      id: r.id,
+      key: r.key,
+      current_value: String(r.current_value),
+      proposed_value: String(r.proposed_value),
+      rationale: r.rationale,
+      status: r.status,
+      created_at:
+        r.created_at instanceof Date ? r.created_at.toISOString() : r.created_at,
+      decided_at:
+        r.decided_at instanceof Date ? r.decided_at.toISOString() : r.decided_at,
+    })),
+  };
+}

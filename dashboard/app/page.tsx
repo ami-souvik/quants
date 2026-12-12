@@ -1,3 +1,4 @@
+import Link from "next/link";
 import {
   Badge,
   Card,
@@ -5,19 +6,30 @@ import {
   KpiCard,
   KpiGrid,
   PageHeader,
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
 } from "@polaris-frame/ui";
 import { formatINR, formatPct } from "@/lib/api";
 import {
   getDailyNav,
   getHealth,
   getMetricsSummary,
+  getPendingOrders,
   getPositions,
+  getProfile,
+  getRecentAlerts,
 } from "@/lib/supabase-data";
 import { NavChart } from "@/components/NavChart";
 import { PositionsTable } from "@/components/PositionsTable";
 import { CircuitBreakerBanner } from "@/components/CircuitBreakerBanner";
 import { AgentCostWidget } from "@/components/AgentCostWidget";
 import { RefreshButton } from "@/components/RefreshButton";
+import { AlertFeed } from "@/components/AlertFeed";
+import { StatusChip } from "@/components/StatusChip";
 
 export const revalidate = 60;
 
@@ -29,13 +41,21 @@ async function getData() {
       getMetricsSummary(),
       getDailyNav(),
     ]);
-    return { health, positions, metrics, nav, error: null };
+    const [profile, pendingOrders, alerts] = await Promise.all([
+      getProfile().catch(() => null),
+      getPendingOrders().catch(() => []),
+      getRecentAlerts(10).catch(() => []),
+    ]);
+    return { health, positions, metrics, nav, profile, pendingOrders, alerts, error: null };
   } catch (err) {
     return {
       health: null,
       positions: null,
       metrics: null,
       nav: null,
+      profile: null,
+      pendingOrders: [],
+      alerts: [],
       error: err instanceof Error ? err.message : "Failed to load data",
     };
   }
@@ -46,7 +66,7 @@ function signed(v: number) {
 }
 
 export default async function DashboardPage() {
-  const { health, positions, metrics, nav, error } = await getData();
+  const { health, positions, metrics, nav, profile, pendingOrders, alerts, error } = await getData();
 
   if (error || !health || !positions || !metrics || !nav) {
     return (
@@ -73,17 +93,45 @@ export default async function DashboardPage() {
       }) + " IST"
     : "—";
 
+  const autopilotOn = profile ? profile.autopilot_enabled : true;
+
   return (
     <div className="space-y-4">
       <CircuitBreakerBanner health={health} />
 
+      {profile && !profile.exists && (
+        <Card className="border-black/20 bg-[#f7f7f7]">
+          <div className="flex flex-wrap items-center justify-between gap-3 text-[13px]">
+            <div>
+              <span className="font-semibold text-[#101010]">First-run setup: </span>
+              <span className="text-[#616161]">
+                Answer 3 quick questions (horizon, risk per trade, max positions) to lock your autopilot rules.
+              </span>
+            </div>
+            <Link
+              href="/profile"
+              className="inline-flex min-h-[44px] items-center border border-[#101010] bg-[#101010] px-4 text-[13px] font-medium text-[#ffffff]"
+            >
+              Configure Profile →
+            </Link>
+          </div>
+        </Card>
+      )}
+
       <PageHeader
         title="Portfolio"
         badge={{ label: "PAPER TRADING", tone: "success" }}
-        subtitle={`NSE Intraday · MIS · Nifty 50 Basket · Last run: ${lastRun} (${metrics.days_running} day${
+        subtitle={`NSE Delivery · CNC · Dynamic Watchlist · Last run: ${lastRun} (${metrics.days_running} day${
           metrics.days_running !== 1 ? "s" : ""
         })`}
-        actions={<RefreshButton />}
+        actions={
+          <div className="flex items-center gap-2">
+            <Badge tone={autopilotOn ? "info" : "warning"}>
+              {autopilotOn ? "AUTOPILOT ON" : "AUTOPILOT OFF"}
+            </Badge>
+            <RefreshButton />
+          </div>
+        }
       />
 
       <KpiGrid columns={4}>
@@ -171,7 +219,7 @@ export default async function DashboardPage() {
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
         <Card
-          title="Open Intraday Positions · MIS"
+          title="Open Delivery Positions · CNC"
           subtitle={`${positions.open_count} / ${positions.max_positions} slots active`}
           className="lg:col-span-2"
         >
@@ -221,11 +269,69 @@ export default async function DashboardPage() {
         </div>
       </div>
 
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+        <Card
+          title="Orders Queued for Next Open"
+          subtitle={`${pendingOrders.length} order${pendingOrders.length !== 1 ? "s" : ""} waiting for 09:15 IST open`}
+        >
+          {pendingOrders.length === 0 ? (
+            <EmptyState
+              title="NO QUEUED ORDERS"
+              description="Passing candidates from the 16:30 IST scan appear here"
+            />
+          ) : (
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Symbol</TableHead>
+                  <TableHead align="right">Qty</TableHead>
+                  <TableHead align="right">Entry Zone</TableHead>
+                  <TableHead align="right">Stop</TableHead>
+                  <TableHead align="right">Target 1</TableHead>
+                  <TableHead>Status</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {pendingOrders.map((o) => (
+                  <TableRow key={`${o.created_date}-${o.symbol}`}>
+                    <TableCell>
+                      <Link
+                        href={`/stock/${encodeURIComponent(o.symbol)}`}
+                        className="font-mono text-[13px] font-semibold text-[#101010] underline"
+                      >
+                        {o.symbol}
+                      </Link>
+                    </TableCell>
+                    <TableCell align="right" numeric>{o.qty}</TableCell>
+                    <TableCell align="right" numeric>
+                      ₹{o.entry_low.toLocaleString("en-IN")}–{o.entry_high.toLocaleString("en-IN")}
+                    </TableCell>
+                    <TableCell align="right" numeric>
+                      ₹{o.stop.toLocaleString("en-IN")}
+                    </TableCell>
+                    <TableCell align="right" numeric>
+                      ₹{o.target1.toLocaleString("en-IN")}
+                    </TableCell>
+                    <TableCell>
+                      <StatusChip status={o.status} />
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          )}
+        </Card>
+
+        <Card title="Recent Alerts" subtitle="Last 10 deterministic engine notifications">
+          <AlertFeed alerts={alerts} />
+        </Card>
+      </div>
+
       <Card muted className="py-3">
         <div className="flex flex-wrap items-center justify-between gap-3 text-xs">
           <div className="flex items-center gap-2">
             <span className="text-[#616161]">Mode</span>
-            <Badge tone="neutral">PAPER TRADING</Badge>
+            <Badge tone="neutral">PAPER TRADING · CNC</Badge>
           </div>
           <div className="flex items-center gap-2">
             <span className="text-[#616161]">Circuit Breakers</span>
@@ -243,7 +349,7 @@ export default async function DashboardPage() {
           <div className="flex items-center gap-2">
             <span className="text-[#616161]">Universe</span>
             <span className="font-mono text-[#101010]">
-              15 NSE STOCKS · NIFTY 50
+              DYNAMIC WATCHLIST · NSE 500
             </span>
           </div>
         </div>

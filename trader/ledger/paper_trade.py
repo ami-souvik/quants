@@ -1,15 +1,15 @@
 """
 Paper-trading ledger: simulated fills, position management, NAV calculation.
 
-All fills are SIMULATED — no broker API is called in Phase 1.
+All fills are SIMULATED — no broker API is called.
 
 Fill price policy:
-  BUY  → yesterday's close + 3 bps slippage
-  EXIT → yesterday's close − 3 bps slippage (unfavourable for seller)
+  BUY  → queued post-close and filled at the next session's open + 3 bps slippage
+  EXIT → stop-loss / target / time-exit / open price − 3 bps slippage
   HOLD / SKIP → no fill generated
 
 Position state is maintained in memory during a single daily run and
-persisted to DynamoDB after each ticker via the orchestration layer.
+persisted to PostgreSQL after each ticker via the orchestration layer.
 """
 from __future__ import annotations
 
@@ -52,6 +52,13 @@ class Position:
     kill_conditions: list[str] = field(default_factory=list)
     horizon_days: int = 3
     current_price: float = 0.0  # updated each day before NAV calculation
+    status: str = "OPEN"        # "OPEN" | "STOP_HIT" | "TARGET_HIT" | "TIME_EXIT" | "RESTRICTED"
+    exit_reason: str | None = None
+    entry_fill_date: str | None = None
+    exit_date: str | None = None
+    exit_price: float | None = None
+    realised_pnl_inr: float | None = None
+    r_multiple: float | None = None
 
 
 @dataclass
@@ -68,6 +75,7 @@ class SimulatedFill:
     product_type: str         # always "CNC" in Phase 1
     trade_id: str
     trade_date: str           # "yyyy-mm-dd"
+    reason: str = "ENTRY"     # "ENTRY" | "STOP_HIT" | "TARGET_HIT" | "TIME_EXIT" | "RESTRICTED"
 
     def as_dict(self) -> dict:
         return {
@@ -83,6 +91,7 @@ class SimulatedFill:
             "product_type": self.product_type,
             "trade_id": self.trade_id,
             "trade_date": self.trade_date,
+            "reason": self.reason,
         }
 
 
@@ -184,6 +193,13 @@ class PaperTradingLedger:
                 kill_conditions=list(item.get("kill_conditions", [])),
                 horizon_days=int(item.get("horizon_days", 3)),
                 current_price=float(item.get("current_price", item.get("avg_price", 0))),
+                status=str(item.get("status", "OPEN")),
+                exit_reason=item.get("exit_reason"),
+                entry_fill_date=item.get("entry_fill_date"),
+                exit_date=item.get("exit_date"),
+                exit_price=float(item["exit_price"]) if item.get("exit_price") is not None else None,
+                realised_pnl_inr=float(item["realised_pnl_inr"]) if item.get("realised_pnl_inr") is not None else None,
+                r_multiple=float(item["r_multiple"]) if item.get("r_multiple") is not None else None,
             )
 
         cash = float(nav_item.get("cash_inr", settings.initial_capital_inr))
@@ -239,6 +255,78 @@ class PaperTradingLedger:
 
     # ── Fill simulation ───────────────────────────────────────────────────────
 
+    def fill_pending_order(
+        self,
+        order: dict,
+        open_price: float,
+        trade_date: str | None = None,
+        max_positions: int | None = None,
+    ) -> tuple[SimulatedFill | None, str | None]:
+        """
+        Attempt to fill a queued BUY order at today's session open + 3 bps slippage.
+
+        Re-validates the open gap rule:
+          - If open_price > entry_high * 1.015 -> cancel ("EXPIRED · gap above zone")
+          - If open_price <= stop             -> cancel ("EXPIRED · opened below stop")
+
+        Returns (SimulatedFill, None) on fill, or (None, expiry_reason) on cancellation.
+        """
+        symbol = str(order.get("symbol", "")).upper()
+        qty = int(order.get("qty", 0))
+        entry_high = float(order.get("entry_high", 0.0))
+        stop = float(order.get("stop", 0.0))
+        target1 = float(order.get("target1", 0.0))
+        horizon_days = int(order.get("horizon_days", 5))
+        kill_conditions = list(order.get("kill_conditions", []))
+        sector = str(order.get("sector", ""))
+
+        if open_price <= 0:
+            return None, "EXPIRED · invalid open price"
+
+        if entry_high > 0 and open_price > entry_high * 1.015:
+            logger.info(
+                "[ledger] Order expired for %s: open ₹%.2f > entry_high*1.015 (₹%.2f)",
+                symbol, open_price, entry_high * 1.015,
+            )
+            return None, "EXPIRED · gap above zone"
+
+        if stop > 0 and open_price <= stop:
+            logger.info(
+                "[ledger] Order expired for %s: open ₹%.2f <= stop ₹%.2f",
+                symbol, open_price, stop,
+            )
+            return None, "EXPIRED · opened below stop"
+
+        fill = self.simulate_fill(
+            ticker=symbol,
+            decision="BUY",
+            quantity_shares=qty,
+            close_price=open_price,
+            stop_loss_price=stop,
+            target_price=target1,
+            kill_conditions=kill_conditions,
+            horizon_days=horizon_days,
+            reason="ENTRY",
+            trade_date_override=trade_date,
+        )
+        if fill is None:
+            return None, "EXPIRED · invalid qty"
+
+        before_len = len(self.fills)
+        self.update_positions(
+            fill,
+            stop_loss_price=stop,
+            target_price=target1,
+            kill_conditions=kill_conditions,
+            horizon_days=horizon_days,
+            max_positions=max_positions,
+            sector_override=sector or None,
+        )
+        if len(self.fills) < before_len:
+            return None, "EXPIRED · portfolio limit or cash"
+
+        return fill, None
+
     def simulate_fill(
         self,
         ticker: str,
@@ -249,12 +337,14 @@ class PaperTradingLedger:
         target_price: float = 0.0,
         kill_conditions: list[str] | None = None,
         horizon_days: int = 3,
+        reason: str = "ENTRY",
+        trade_date_override: str | None = None,
     ) -> SimulatedFill | None:
         """
-        Simulate a trade fill based on the PM decision.
+        Simulate a trade fill at the provided execution price (open for BUY,
+        stop/target/close for EXIT) ± 3 bps slippage.
 
         Returns a SimulatedFill for BUY or EXIT decisions; None for HOLD/SKIP.
-        Fill price = close_price ± 3 bps slippage.
         """
         if decision not in ("BUY", "EXIT"):
             return None
@@ -298,7 +388,8 @@ class PaperTradingLedger:
             cost_bps=round(cost_bps, 2),
             product_type="CNC",
             trade_id=str(uuid.uuid4()),
-            trade_date=self.trade_date,
+            trade_date=trade_date_override or self.trade_date,
+            reason=reason if decision == "EXIT" else "ENTRY",
         )
 
         logger.info(
@@ -315,6 +406,13 @@ class PaperTradingLedger:
         target_price: float = 0.0,
         kill_conditions: list[str] | None = None,
         horizon_days: int = 3,
+        max_positions: int | None = None,
+        sector_override: str | None = None,
+        exit_reason: str | None = None,
+        exit_date: str | None = None,
+        exit_price: float | None = None,
+        realised_pnl_inr: float | None = None,
+        r_multiple: float | None = None,
     ) -> None:
         """
         Apply a fill to the in-memory position book and adjust cash.
@@ -323,6 +421,7 @@ class PaperTradingLedger:
         SELL → close position; add proceeds to cash
         """
         settings = self._settings
+        max_pos_limit = max_positions if max_positions is not None else settings.max_open_positions
         ticker = fill.ticker
 
         if fill.side == "BUY":
@@ -330,10 +429,10 @@ class PaperTradingLedger:
 
             # Enforce max-positions limit
             open_count = sum(1 for p in self.positions.values() if p.qty > 0)
-            if ticker not in self.positions and open_count >= settings.max_open_positions:
+            if ticker not in self.positions and open_count >= max_pos_limit:
                 logger.warning(
                     "[ledger] Max positions (%d) reached — BUY for %s rejected",
-                    settings.max_open_positions, ticker,
+                    max_pos_limit, ticker,
                 )
                 self.fills.pop()  # remove the fill we just added
                 return
@@ -354,22 +453,27 @@ class PaperTradingLedger:
                 existing.qty = total_qty
                 existing.avg_price = round(new_avg, 2)
             else:
-                try:
-                    sector = get_ticker(ticker).sector
-                except ValueError:
-                    sector = "Unknown"
+                if sector_override:
+                    sector = sector_override
+                else:
+                    try:
+                        sector = get_ticker(ticker).sector
+                    except ValueError:
+                        sector = "Unknown"
                 self.positions[ticker] = Position(
                     ticker=ticker,
                     sector=sector,
                     qty=fill.qty,
                     avg_price=fill.fill_price,
-                    entry_date=self.trade_date,
+                    entry_date=fill.trade_date,
+                    entry_fill_date=fill.trade_date,
                     days_held=0,
                     stop_loss_price=stop_loss_price,
                     target_price=target_price,
                     kill_conditions=kill_conditions or [],
                     horizon_days=horizon_days,
                     current_price=fill.fill_price,
+                    status="OPEN",
                 )
 
             self.cash_inr -= total_outlay
@@ -386,7 +490,12 @@ class PaperTradingLedger:
 
             # Close the position
             pos.qty = 0
-            pos.days_held = 0
+            pos.status = exit_reason or fill.reason or "TIME_EXIT"
+            pos.exit_reason = exit_reason or fill.reason
+            pos.exit_date = exit_date or fill.trade_date
+            pos.exit_price = exit_price if exit_price is not None else fill.fill_price
+            pos.realised_pnl_inr = realised_pnl_inr
+            pos.r_multiple = r_multiple
 
     def advance_day(self, current_prices: dict[str, float]) -> None:
         """
@@ -512,6 +621,13 @@ class PaperTradingLedger:
                 "kill_conditions": pos.kill_conditions,
                 "horizon_days": pos.horizon_days,
                 "current_price": pos.current_price,
+                "status": pos.status,
+                "exit_reason": pos.exit_reason,
+                "entry_fill_date": pos.entry_fill_date,
+                "exit_date": pos.exit_date,
+                "exit_price": pos.exit_price,
+                "realised_pnl_inr": pos.realised_pnl_inr,
+                "r_multiple": pos.r_multiple,
             })
         return result
 

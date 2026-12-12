@@ -14,7 +14,6 @@ from fastapi import APIRouter, HTTPException
 
 from trader.api.schemas import PositionResponse, PositionsResponse
 from trader.config.settings import get_settings
-from trader.config.tickers import UNIVERSE
 from trader.storage import postgres
 
 logger = logging.getLogger(__name__)
@@ -86,6 +85,8 @@ def get_positions() -> PositionsResponse:
                     entry_date=str(item.get("entry_date", today)),
                     horizon_days=int(item.get("horizon_days", 3)),
                     sector=item.get("sector", ""),
+                    status=str(item.get("status", "OPEN")),
+                    entry_fill_date=str(item["entry_fill_date"]) if item.get("entry_fill_date") else None,
                 )
             )
     except Exception as exc:

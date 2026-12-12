@@ -18,6 +18,14 @@ CREATE TABLE IF NOT EXISTS positions (
     horizon_days INTEGER NOT NULL DEFAULT 5,
     sector TEXT NOT NULL DEFAULT '',
     is_closed BOOLEAN NOT NULL DEFAULT FALSE,
+    status TEXT NOT NULL DEFAULT 'OPEN',
+    exit_reason TEXT,
+    entry_fill_date DATE,
+    exit_date DATE,
+    exit_price NUMERIC(12, 4),
+    realised_pnl_inr NUMERIC(14, 4),
+    r_multiple NUMERIC(8, 4),
+    instance_id TEXT NOT NULL DEFAULT 'main',
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
@@ -29,6 +37,7 @@ CREATE TABLE IF NOT EXISTS decisions (
     agent TEXT NOT NULL,
     model TEXT,
     decision_data JSONB NOT NULL DEFAULT '{}'::jsonb,
+    instance_id TEXT NOT NULL DEFAULT 'main',
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     CONSTRAINT unique_date_ticker_agent UNIQUE (date, ticker, agent)
 );
@@ -49,6 +58,8 @@ CREATE TABLE IF NOT EXISTS trades (
     cost_bps NUMERIC(8, 4) NOT NULL DEFAULT 0,
     slippage_bps NUMERIC(8, 4) NOT NULL DEFAULT 0,
     charges_breakdown JSONB DEFAULT '{}'::jsonb,
+    reason TEXT NOT NULL DEFAULT 'ENTRY',
+    instance_id TEXT NOT NULL DEFAULT 'main',
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 CREATE INDEX IF NOT EXISTS idx_trades_date ON trades(date);
@@ -66,6 +77,7 @@ CREATE TABLE IF NOT EXISTS nav_history (
     nifty50_close NUMERIC(12, 4) DEFAULT 0,
     nifty50_daily_return_pct NUMERIC(8, 4) DEFAULT 0,
     total_llm_cost_usd_today NUMERIC(10, 6) DEFAULT 0,
+    instance_id TEXT NOT NULL DEFAULT 'main',
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 CREATE INDEX IF NOT EXISTS idx_nav_history_date ON nav_history(date ASC);
@@ -87,6 +99,7 @@ CREATE TABLE IF NOT EXISTS portfolio_metrics (
     benchmark_comparison JSONB NOT NULL DEFAULT '{}'::jsonb,
     agent_hit_rates JSONB NOT NULL DEFAULT '[]'::jsonb,
     agent_cost_breakdown JSONB NOT NULL DEFAULT '[]'::jsonb,
+    instance_id TEXT NOT NULL DEFAULT 'main',
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
@@ -100,6 +113,7 @@ CREATE TABLE IF NOT EXISTS daily_reports (
     summary JSONB DEFAULT '{}'::jsonb,
     run_errors JSONB DEFAULT '[]'::jsonb,
     tickers JSONB DEFAULT '[]'::jsonb,
+    instance_id TEXT NOT NULL DEFAULT 'main',
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
@@ -112,6 +126,7 @@ CREATE TABLE IF NOT EXISTS daily_logs (
     total_lines INTEGER DEFAULT 0,
     error_count INTEGER DEFAULT 0,
     warning_count INTEGER DEFAULT 0,
+    instance_id TEXT NOT NULL DEFAULT 'main',
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     CONSTRAINT unique_run_datetime UNIQUE (run_datetime)
 );
@@ -165,4 +180,139 @@ CREATE TABLE IF NOT EXISTS verification (
     "expiresAt" TIMESTAMPTZ NOT NULL,
     "createdAt" TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     "updatedAt" TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+
+-- ==============================================================================
+-- Autopilot v1 Tables (Migration 003)
+-- ==============================================================================
+
+CREATE TABLE IF NOT EXISTS profile (
+    instance_id TEXT PRIMARY KEY DEFAULT 'main',
+    horizon TEXT NOT NULL DEFAULT 'swing',
+    risk_pct NUMERIC(6, 4) NOT NULL DEFAULT 0.01,
+    max_positions INTEGER NOT NULL DEFAULT 5,
+    capital_inr NUMERIC(14, 4) NOT NULL DEFAULT 1000000.0,
+    autopilot_enabled BOOLEAN NOT NULL DEFAULT TRUE,
+    slack_enabled BOOLEAN NOT NULL DEFAULT FALSE,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS watchlist_entries (
+    id BIGSERIAL PRIMARY KEY,
+    instance_id TEXT NOT NULL DEFAULT 'main',
+    date DATE NOT NULL,
+    symbol TEXT NOT NULL,
+    name TEXT NOT NULL DEFAULT '',
+    sector TEXT NOT NULL DEFAULT '',
+    trigger TEXT NOT NULL DEFAULT '',
+    watch_out TEXT NOT NULL DEFAULT '',
+    already_ran BOOLEAN NOT NULL DEFAULT FALSE,
+    score NUMERIC(5, 2) NOT NULL DEFAULT 0,
+    label TEXT NOT NULL DEFAULT 'Avoid for now',
+    status TEXT NOT NULL DEFAULT 'SKIPPED',
+    skip_reasons JSONB NOT NULL DEFAULT '[]'::jsonb,
+    sources JSONB NOT NULL DEFAULT '[]'::jsonb,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT unique_watchlist_instance_date_symbol UNIQUE (instance_id, date, symbol)
+);
+CREATE INDEX IF NOT EXISTS idx_watchlist_date ON watchlist_entries(instance_id, date);
+
+CREATE TABLE IF NOT EXISTS research_reports (
+    id BIGSERIAL PRIMARY KEY,
+    instance_id TEXT NOT NULL DEFAULT 'main',
+    date DATE NOT NULL,
+    symbol TEXT NOT NULL,
+    thesis JSONB NOT NULL DEFAULT '[]'::jsonb,
+    risks JSONB NOT NULL DEFAULT '[]'::jsonb,
+    scores JSONB NOT NULL DEFAULT '{}'::jsonb,
+    levels JSONB NOT NULL DEFAULT '{}'::jsonb,
+    sources JSONB NOT NULL DEFAULT '[]'::jsonb,
+    raw_agents JSONB NOT NULL DEFAULT '{}'::jsonb,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT unique_research_instance_date_symbol UNIQUE (instance_id, date, symbol)
+);
+CREATE INDEX IF NOT EXISTS idx_research_date_symbol ON research_reports(instance_id, date, symbol);
+
+CREATE TABLE IF NOT EXISTS gate_results (
+    id BIGSERIAL PRIMARY KEY,
+    instance_id TEXT NOT NULL DEFAULT 'main',
+    date DATE NOT NULL,
+    symbol TEXT NOT NULL,
+    rules JSONB NOT NULL DEFAULT '[]'::jsonb,
+    outcome TEXT NOT NULL DEFAULT 'SKIPPED',
+    failing_rules JSONB NOT NULL DEFAULT '[]'::jsonb,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT unique_gate_instance_date_symbol UNIQUE (instance_id, date, symbol)
+);
+CREATE INDEX IF NOT EXISTS idx_gate_date_symbol ON gate_results(instance_id, date, symbol);
+
+CREATE TABLE IF NOT EXISTS pending_orders (
+    id BIGSERIAL PRIMARY KEY,
+    instance_id TEXT NOT NULL DEFAULT 'main',
+    created_date DATE NOT NULL,
+    symbol TEXT NOT NULL,
+    qty INTEGER NOT NULL,
+    entry_low NUMERIC(12, 4) NOT NULL,
+    entry_high NUMERIC(12, 4) NOT NULL,
+    stop NUMERIC(12, 4) NOT NULL,
+    target1 NUMERIC(12, 4) NOT NULL,
+    target2 NUMERIC(12, 4) NOT NULL DEFAULT 0,
+    horizon_days INTEGER NOT NULL DEFAULT 5,
+    sector TEXT NOT NULL DEFAULT '',
+    kill_conditions JSONB NOT NULL DEFAULT '[]'::jsonb,
+    thesis_summary TEXT NOT NULL DEFAULT '',
+    score NUMERIC(5, 2) NOT NULL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'QUEUED',
+    expiry_reason TEXT,
+    filled_date DATE,
+    filled_price NUMERIC(12, 4),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT unique_pending_instance_date_symbol UNIQUE (instance_id, created_date, symbol)
+);
+CREATE INDEX IF NOT EXISTS idx_pending_orders_status ON pending_orders(instance_id, status);
+
+CREATE TABLE IF NOT EXISTS alerts (
+    id BIGSERIAL PRIMARY KEY,
+    instance_id TEXT NOT NULL DEFAULT 'main',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    kind TEXT NOT NULL,
+    severity TEXT NOT NULL DEFAULT 'INFO',
+    dedupe_key TEXT UNIQUE NOT NULL,
+    payload JSONB NOT NULL DEFAULT '{}'::jsonb,
+    delivered BOOLEAN NOT NULL DEFAULT FALSE,
+    error TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_alerts_created ON alerts(instance_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS lessons (
+    id BIGSERIAL PRIMARY KEY,
+    instance_id TEXT NOT NULL DEFAULT 'main',
+    week_start DATE NOT NULL,
+    text TEXT NOT NULL,
+    supporting_stats JSONB NOT NULL DEFAULT '{}'::jsonb,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_lessons_week ON lessons(instance_id, week_start DESC);
+
+CREATE TABLE IF NOT EXISTS rule_proposals (
+    id BIGSERIAL PRIMARY KEY,
+    instance_id TEXT NOT NULL DEFAULT 'main',
+    key TEXT NOT NULL,
+    current_value TEXT NOT NULL,
+    proposed_value TEXT NOT NULL,
+    rationale TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'PENDING',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    decided_at TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS idx_rule_proposals_status ON rule_proposals(instance_id, status);
+
+CREATE TABLE IF NOT EXISTS rule_overrides (
+    instance_id TEXT NOT NULL DEFAULT 'main',
+    key TEXT NOT NULL,
+    value TEXT NOT NULL,
+    approved_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (instance_id, key)
 );

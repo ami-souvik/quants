@@ -30,6 +30,9 @@ export interface HealthResponse {
   daily_llm_cost_usd: number;
   environment: string;
   version: string;
+  autopilot_enabled?: boolean;
+  queued_orders_count?: number;
+  instance_id?: string;
 }
 
 export interface PositionResponse {
@@ -46,6 +49,8 @@ export interface PositionResponse {
   entry_date: string;
   horizon_days: number;
   sector: string;
+  status?: string;
+  entry_fill_date?: string | null;
 }
 
 export interface PositionsResponse {
@@ -370,4 +375,149 @@ export function decisionColor(decision: string | null): string {
     case "SKIP": return "bg-muted/20 text-subtle";
     default: return "bg-muted/20 text-subtle";
   }
+}
+
+
+// ─── Autopilot v1 Types ───────────────────────────────────────────────────────
+
+export type HorizonType = "swing" | "positional" | "long_term";
+
+export interface InvestorProfile {
+  instance_id: string;
+  exists: boolean;
+  horizon: HorizonType;
+  risk_pct: number;
+  max_positions: number;
+  capital_inr: number;
+  autopilot_enabled: boolean;
+  slack_enabled: boolean;
+  updated_at?: string | null;
+}
+
+export interface WatchlistEntry {
+  date: string;
+  symbol: string;
+  name: string;
+  sector: string;
+  trigger: string;
+  watch_out: string;
+  already_ran: boolean;
+  score: number;
+  label: string;
+  status: string;
+  skip_reasons: string[];
+  sources: string[];
+}
+
+export interface WatchlistResponse {
+  date: string | null;
+  entries: WatchlistEntry[];
+}
+
+export interface PendingOrder {
+  id?: number;
+  created_date: string;
+  symbol: string;
+  qty: number;
+  entry_low: number;
+  entry_high: number;
+  stop: number;
+  target1: number;
+  target2: number;
+  horizon_days: number;
+  sector: string;
+  thesis_summary: string;
+  score: number;
+  status: string;
+  expiry_reason?: string | null;
+}
+
+export interface GateRuleItem {
+  id: string;
+  name: string;
+  passed: boolean;
+  detail: string;
+}
+
+export interface StockDeepDiveResponse {
+  symbol: string;
+  name: string;
+  sector: string;
+  date: string | null;
+  research: {
+    thesis?: Array<{ claim: string; source_url: string; as_of_date: string }>;
+    risks?: string[];
+    scores?: {
+      weighted_total?: number;
+      label?: string;
+      business_quality?: { score: number; reason: string };
+      growth?: { score: number; reason: string };
+      balance_sheet?: { score: number; reason: string };
+      valuation?: { score: number; reason: string };
+      technical_setup?: { score: number; reason: string };
+      catalyst_context?: { score: number; reason: string };
+      invalidation?: string[];
+    };
+    levels?: {
+      entry_low?: number;
+      entry_high?: number;
+      stop_loss?: number;
+      stop_distance_pct?: number;
+      target1?: number;
+      target2?: number;
+      gross_rr?: number;
+      net_rr?: number;
+      qty?: number;
+      position_value_inr?: number;
+      sizing_note?: string;
+    };
+    sources?: string[];
+    raw_agents?: Record<string, unknown>;
+  } | null;
+  gate: {
+    outcome?: string;
+    rules?: GateRuleItem[];
+    failing_rules?: string[];
+  } | null;
+}
+
+export interface AlertItem {
+  id?: number;
+  created_at: string | null;
+  kind: string;
+  severity: "INFO" | "ACTION" | "URGENT" | string;
+  dedupe_key: string;
+  payload: Record<string, unknown>;
+  delivered: boolean;
+  error?: string | null;
+}
+
+export interface LessonItem {
+  id?: number;
+  week_start: string;
+  text: string;
+  supporting_stats: Record<string, unknown>;
+  created_at?: string | null;
+}
+
+export interface RuleProposalItem {
+  id: number;
+  key: string;
+  current_value: string;
+  proposed_value: string;
+  rationale: string;
+  status: "PENDING" | "APPROVED" | "REJECTED" | string;
+  created_at?: string | null;
+  decided_at?: string | null;
+}
+
+export interface ReviewSummaryResponse {
+  closed_trades: number;
+  sample_target: number;
+  hit_rate_pct: number;
+  avg_r: number;
+  portfolio_return_pct: number;
+  nifty_return_pct: number;
+  lessons: LessonItem[];
+  proposals: RuleProposalItem[];
 }
