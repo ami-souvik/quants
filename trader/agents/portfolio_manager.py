@@ -12,6 +12,7 @@ from collections import Counter
 
 from trader.agents.base import BaseAgent, _safe_format
 from trader.agents.models import PMDecision, TokenUsage, pm_hold_fallback
+from trader.config.rules import EffectiveRules, get_effective_rules
 from trader.config.settings import get_settings
 
 logger = logging.getLogger(__name__)
@@ -43,16 +44,19 @@ class PortfolioManagerAgent(BaseAgent):
         nav: float,
         max_position_value: float,
         is_restricted: bool,
+        rules: EffectiveRules | None = None,
+        lessons_context: str = "",
     ) -> tuple[PMDecision, TokenUsage, bool]:
         """
         Returns (PMDecision, token_usage, schema_valid).
         Always returns a decision — falls back to HOLD on persistent errors.
         """
-        settings = get_settings()
+        eff = rules or get_effective_rules()
+        self.last_sample_decisions: list[str] = []
         logger.info(
             "[portfolio_manager][%s] Input: cash=₹%.0f positions=%d/%d "
             "held=%d days drawdown=%.2f%% nav=₹%.0f restricted=%s",
-            ticker, cash_available, open_positions_count, 5,
+            ticker, cash_available, open_positions_count, eff.max_open_positions,
             days_held, drawdown_pct, nav, is_restricted,
         )
         user_message = _safe_format(
@@ -64,13 +68,20 @@ class PortfolioManagerAgent(BaseAgent):
             bull_bear_output=json.dumps(bull_bear_output, default=str, indent=2),
             cash_available=f"{cash_available:,.2f}",
             open_positions_count=open_positions_count,
+            max_open_positions=eff.max_open_positions,
             position_qty=position_qty,
             avg_price=f"{avg_price:,.2f}",
             days_held=days_held,
             drawdown_pct=f"{drawdown_pct:.2f}",
+            circuit_breaker_drawdown_pct=f"{eff.circuit_breaker_drawdown * 100:.0f}",
             nav=f"{nav:,.2f}",
             max_position_value=f"{max_position_value:,.2f}",
+            max_position_pct=f"{eff.max_position_pct * 100:.0f}",
             is_restricted=is_restricted,
+            capital_inr=f"{eff.capital_inr:,.0f}",
+            round_trip_cost_bps=f"{eff.round_trip_cost_bps:.1f}",
+            max_horizon_days=eff.max_horizon_days,
+            lessons_context=lessons_context or "None yet.",
         )
 
         total_usage = TokenUsage(agent=self.name, model=self.model)
@@ -101,6 +112,8 @@ class PortfolioManagerAgent(BaseAgent):
         if not decisions:
             logger.error("[portfolio_manager] All Haiku samples failed for %s — returning HOLD", ticker)
             return pm_hold_fallback(ticker), total_usage, False
+
+        self.last_sample_decisions = [d.decision for d in decisions]
 
         # ── Step 2: Majority vote on decision type ────────────────────────────
         vote_counts = Counter(d.decision for d in decisions)

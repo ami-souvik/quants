@@ -32,6 +32,9 @@ class HealthResponse(BaseModel):
     daily_llm_cost_usd: float = 0.0
     environment: str = "development"
     version: str = "0.1.0"
+    autopilot_enabled: bool = True
+    queued_orders_count: int = 0
+    instance_id: str = "main"
 
 
 # ─── Positions ───────────────────────────────────────────────────────────────
@@ -50,6 +53,8 @@ class PositionResponse(BaseModel):
     entry_date: str
     horizon_days: int
     sector: str = ""
+    status: str = "OPEN"
+    entry_fill_date: str | None = None
 
 
 class PositionsResponse(BaseModel):
@@ -339,3 +344,124 @@ class DailyReportResponse(BaseModel):
     summary: ReportSummary = Field(default_factory=ReportSummary)
     run_errors: list[str] = Field(default_factory=list)
     tickers: list[ReportTicker] = Field(default_factory=list)
+
+
+# ─── Autopilot v1 Schemas ────────────────────────────────────────────────────
+
+class ProfilePayload(BaseModel):
+    horizon: str = Field(default="swing", pattern="^(swing|positional|long_term)$")
+    risk_pct: float = Field(default=0.01, ge=0.001, le=0.05)
+    max_positions: int = Field(default=5, ge=1, le=20)
+    capital_inr: float = Field(default=1_000_000.0, gt=0.0)
+    autopilot_enabled: bool = True
+    slack_enabled: bool = False
+
+
+class ProfileResponse(ProfilePayload):
+    instance_id: str = "main"
+    exists: bool = False
+    updated_at: str | None = None
+
+
+class AutopilotToggleRequest(BaseModel):
+    enabled: bool
+
+
+class WatchlistEntryResponse(BaseModel):
+    date: str
+    symbol: str
+    name: str = ""
+    sector: str = ""
+    trigger: str = ""
+    watch_out: str = ""
+    already_ran: bool = False
+    score: float = 0.0
+    label: str = "Avoid for now"
+    status: str = "SKIPPED"
+    skip_reasons: list[str] = Field(default_factory=list)
+    sources: list[str] = Field(default_factory=list)
+
+
+class WatchlistResponse(BaseModel):
+    date: str | None = None
+    entries: list[WatchlistEntryResponse] = Field(default_factory=list)
+
+
+class PendingOrderResponse(BaseModel):
+    id: int | None = None
+    created_date: str
+    symbol: str
+    qty: int
+    entry_low: float
+    entry_high: float
+    stop: float
+    target1: float
+    target2: float = 0.0
+    horizon_days: int = 5
+    sector: str = ""
+    thesis_summary: str = ""
+    score: float = 0.0
+    status: str = "QUEUED"
+    expiry_reason: str | None = None
+
+
+class PendingOrdersResponse(BaseModel):
+    orders: list[PendingOrderResponse] = Field(default_factory=list)
+
+
+class StockDeepDiveResponse(BaseModel):
+    symbol: str
+    name: str = ""
+    sector: str = ""
+    date: str | None = None
+    research: dict[str, Any] | None = None
+    gate: dict[str, Any] | None = None
+
+
+class AlertResponse(BaseModel):
+    id: int | None = None
+    created_at: str | None = None
+    kind: str
+    severity: str = "INFO"
+    dedupe_key: str
+    payload: dict[str, Any] = Field(default_factory=dict)
+    delivered: bool = False
+    error: str | None = None
+
+
+class AlertsResponse(BaseModel):
+    alerts: list[AlertResponse] = Field(default_factory=list)
+
+
+class LessonResponse(BaseModel):
+    id: int | None = None
+    week_start: str
+    text: str
+    supporting_stats: dict[str, Any] = Field(default_factory=dict)
+    created_at: str | None = None
+
+
+class RuleProposalResponse(BaseModel):
+    id: int
+    key: str
+    current_value: str
+    proposed_value: str
+    rationale: str
+    status: str
+    created_at: str | None = None
+    decided_at: str | None = None
+
+
+class ProposalDecisionRequest(BaseModel):
+    decision: str = Field(pattern="^(APPROVE|REJECT|approve|reject)$")
+
+
+class ReviewSummaryResponse(BaseModel):
+    closed_trades: int = 0
+    sample_target: int = 50
+    hit_rate_pct: float = 0.0
+    avg_r: float = 0.0
+    portfolio_return_pct: float = 0.0
+    nifty_return_pct: float = 0.0
+    lessons: list[LessonResponse] = Field(default_factory=list)
+    proposals: list[RuleProposalResponse] = Field(default_factory=list)

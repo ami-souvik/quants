@@ -26,7 +26,7 @@ function AgentPane({ agent }: { agent: AgentDecisionDetail }) {
   const label = AGENT_LABELS[agent.agent] ?? agent.agent;
 
   return (
-    <div className="bg-bg rounded-lg p-3 space-y-2 text-xs">
+    <div className="rounded-xl bg-[#f7f7f7] border border-black/8 p-3 space-y-2 text-xs">
       <div className="flex items-center justify-between">
         <span className="font-semibold text-subtle uppercase tracking-wide text-[10px]">
           {label}
@@ -174,10 +174,10 @@ export function DecisionCard({ decision }: Props) {
   const { pm_decision, skip_reason } = decision;
 
   return (
-    <div className="rounded-xl border border-border bg-surface overflow-hidden">
+    <div className="rounded-xl bg-white shadow-[0_9px_10px_-8px_rgba(0,0,0,0.13),0_-2px_4px_rgba(255,255,255,0.5),0_2px_1px_-1px_rgba(0,0,0,0.05),0_0_0_1px_rgba(0,0,0,0.07)] overflow-hidden">
       {/* Header row — always visible */}
       <button
-        className="w-full flex items-center gap-3 px-4 py-3 text-left hover:bg-border/20 transition-colors"
+        className="w-full flex items-center gap-3 px-4 py-3 text-left hover:bg-[#f7f7f7] transition-colors"
         onClick={() => setOpen((o) => !o)}
       >
         {open ? (

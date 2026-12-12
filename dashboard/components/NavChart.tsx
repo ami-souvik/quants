@@ -38,7 +38,7 @@ export function NavChart({ navPoints, niftyPoints, initialCapital }: Props) {
 
   if (data.length === 0) {
     return (
-      <div className="flex items-center justify-center h-64 text-muted text-sm">
+      <div className="flex h-64 items-center justify-center rounded-xl bg-[#f7f7f7] text-sm text-[#616161]">
         No NAV data yet — first run will populate this chart.
       </div>
     );
@@ -47,52 +47,53 @@ export function NavChart({ navPoints, niftyPoints, initialCapital }: Props) {
   return (
     <ResponsiveContainer width="100%" height={260}>
       <LineChart data={data} margin={{ top: 4, right: 4, bottom: 4, left: 8 }}>
-        <CartesianGrid strokeDasharray="2 4" stroke="#222222" vertical={false} />
+        <CartesianGrid strokeDasharray="3 3" stroke="#ebebeb" vertical={false} />
         <XAxis
           dataKey="date"
-          tick={{ fill: "#666666", fontSize: 10, fontFamily: "Inter, sans-serif" }}
+          tick={{ fill: "#616161", fontSize: 11, fontFamily: "Inter, sans-serif" }}
           axisLine={false}
           tickLine={false}
           dy={6}
         />
         <YAxis
           tickFormatter={(v) => formatINR(v)}
-          tick={{ fill: "#666666", fontSize: 10, fontFamily: "Inter, sans-serif" }}
+          tick={{ fill: "#616161", fontSize: 11, fontFamily: "Inter, sans-serif" }}
           axisLine={false}
           tickLine={false}
           width={80}
         />
         <Tooltip
           contentStyle={{
-            backgroundColor: "#1a1a1a",
-            border: "1px solid #2a2a2a",
-            borderRadius: 0,
-            color: "#f0f0f0",
-            fontSize: 11,
+            backgroundColor: "#ffffff",
+            border: "1px solid rgba(0,0,0,0.1)",
+            borderRadius: "10px",
+            boxShadow: "0 8px 20px -4px rgba(0,0,0,0.12)",
+            color: "#101010",
+            fontSize: 12,
             fontFamily: "Inter, sans-serif",
           }}
           formatter={(value: number, name: string) => [
             formatINR(value, 0),
             name === "portfolio" ? "Portfolio" : "Nifty 50 TRI",
           ]}
-          labelStyle={{ color: "#999999", marginBottom: 4 }}
+          labelStyle={{ color: "#616161", marginBottom: 4 }}
         />
         <Line
           type="monotone"
           dataKey="portfolio"
-          stroke="#c8c0a8"
+          stroke="#136835"
           strokeWidth={2}
           dot={false}
-          activeDot={{ r: 4, fill: "#c8c0a8", stroke: "#c8c0a8" }}
+          activeDot={{ r: 4, fill: "#136835", stroke: "#136835" }}
         />
         <Line
           type="monotone"
           dataKey="nifty"
-          stroke="#444444"
+          stroke="#8a8a8a"
           strokeWidth={1.5}
           strokeDasharray="4 4"
           dot={false}
-          activeDot={{ r: 3, fill: "#666666", stroke: "#666666" }}
+          activeDot={{ r: 3, fill: "#616161", stroke: "#616161" }}
         />
       </LineChart>
     </ResponsiveContainer>

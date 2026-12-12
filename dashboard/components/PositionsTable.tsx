@@ -1,4 +1,14 @@
-import { PositionResponse, formatINR } from "@/lib/api";
+import {
+  Badge,
+  EmptyState,
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@polaris-frame/ui";
+import type { PositionResponse } from "@/lib/api";
 
 interface Props {
   positions: PositionResponse[];
@@ -9,99 +19,112 @@ interface Props {
 export function PositionsTable({ positions, openCount, maxPositions }: Props) {
   if (positions.length === 0) {
     return (
-      <div className="py-14 text-center">
-        <p className="text-4xl font-semibold text-surface2 mb-2">FLAT</p>
-        <p className="text-[12px] text-muted">
-          All positions squared off · Portfolio in cash
-        </p>
-      </div>
+      <EmptyState
+        title="FLAT"
+        description="All positions squared off · Portfolio in cash"
+      />
     );
   }
 
   return (
-    <div className="overflow-x-auto">
-      <table className="w-full">
-        <thead>
-          <tr className="border-b border-border">
-            {["Ticker", "Qty", "Entry", "Stop", "Target", "Time", "Unreal. P&L"].map(
-              (h, i) => (
-                <th
-                  key={h}
-                  className={`text-[11px] text-muted pb-3 font-normal tracking-wider uppercase ${
-                    i === 0 ? "text-left pr-6" : i === 6 ? "text-right" : "text-right pr-6"
-                  }`}
-                >
-                  {h}
-                </th>
-              )
-            )}
-          </tr>
-        </thead>
-        <tbody>
+    <div className="space-y-4">
+      <Table>
+        <TableHeader>
+          <TableRow>
+            <TableHead>Ticker</TableHead>
+            <TableHead align="right">Qty</TableHead>
+            <TableHead align="right">Filled at</TableHead>
+            <TableHead align="right">Last</TableHead>
+            <TableHead align="right">Stop</TableHead>
+            <TableHead align="right">Target</TableHead>
+            <TableHead align="right">Held</TableHead>
+            <TableHead align="right">Status</TableHead>
+            <TableHead align="right">Unreal. P&amp;L</TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
           {positions.map((pos) => {
             const pnl = pos.unrealized_pnl_pct;
             const pnlPositive = pnl !== null && pnl >= 0;
+            const extPos = pos as PositionResponse & {
+              status?: string;
+              entry_fill_date?: string | null;
+            };
+            const statusText = (extPos.status ?? "OPEN").replace(/_/g, " ");
 
             return (
-              <tr
-                key={pos.ticker}
-                className="border-b border-border hover:bg-surface transition-colors"
-              >
-                <td className="py-4 pr-6">
-                  <div className="font-mono font-semibold text-[13px] text-text">{pos.ticker}</div>
-                  <div className="text-[10px] text-muted mt-0.5">MIS · LONG</div>
-                </td>
-                <td className="py-4 pr-6 text-right font-mono text-[13px] text-text">{pos.qty}</td>
-                <td className="py-4 pr-6 text-right font-mono text-[13px]">
-                  ₹{pos.avg_price.toLocaleString("en-IN", { maximumFractionDigits: 2 })}
-                </td>
-                <td className="py-4 pr-6 text-right font-mono text-[13px] text-muted">
-                  ₹{pos.stop_loss_price.toLocaleString("en-IN", { maximumFractionDigits: 2 })}
-                </td>
-                <td className="py-4 pr-6 text-right font-mono text-[13px]">
-                  ₹{pos.target_price.toLocaleString("en-IN", { maximumFractionDigits: 2 })}
-                </td>
-                <td className="py-4 pr-6 text-right">
-                  <div className="text-[12px] font-mono text-text">
-                    {(pos as any).entry_time_ist ?? "09:20"}
+              <TableRow key={pos.ticker}>
+                <TableCell>
+                  <div className="font-mono text-[13px] font-semibold text-[#101010]">
+                    {pos.ticker}
                   </div>
-                  <div className="text-[10px] text-muted">→ 15:15</div>
-                </td>
-                <td className="py-4 text-right">
-                  {pnl !== null ? (
-                    <span
-                      className={`font-mono text-[13px] font-semibold px-2 py-0.5 ${
-                        pnlPositive
-                          ? "bg-accent text-accent-fg"
-                          : "text-muted border border-border"
-                      }`}
-                    >
-                      {pnlPositive ? "+" : ""}{pnl.toFixed(2)}%
-                    </span>
-                  ) : (
-                    <span className="text-muted text-xs">—</span>
+                  <div className="mt-0.5 text-[11px] text-[#616161]">
+                    CNC · LONG{pos.sector ? ` · ${pos.sector}` : ""}
+                  </div>
+                </TableCell>
+                <TableCell align="right" numeric>
+                  {pos.qty}
+                </TableCell>
+                <TableCell align="right" numeric>
+                  <div>₹{pos.avg_price.toLocaleString("en-IN", { maximumFractionDigits: 2 })}</div>
+                  {extPos.entry_fill_date && (
+                    <div className="text-[11px] text-[#616161] font-mono">{extPos.entry_fill_date}</div>
                   )}
-                </td>
-              </tr>
+                </TableCell>
+                <TableCell align="right" numeric>
+                  {pos.current_price != null
+                    ? `₹${pos.current_price.toLocaleString("en-IN", { maximumFractionDigits: 2 })}`
+                    : "—"}
+                </TableCell>
+                <TableCell align="right" numeric className="text-[#616161]">
+                  ₹{pos.stop_loss_price.toLocaleString("en-IN", { maximumFractionDigits: 2 })}
+                </TableCell>
+                <TableCell align="right" numeric>
+                  ₹{pos.target_price.toLocaleString("en-IN", { maximumFractionDigits: 2 })}
+                </TableCell>
+                <TableCell align="right" numeric>
+                  <div className="font-mono text-xs text-[#101010]">
+                    {pos.days_held}d / {pos.horizon_days}d
+                  </div>
+                </TableCell>
+                <TableCell align="right">
+                  <Badge tone={statusText === "OPEN" ? "info" : statusText.includes("TARGET") ? "success" : "warning"}>
+                    {statusText}
+                  </Badge>
+                </TableCell>
+                <TableCell align="right" numeric>
+                  {pnl !== null ? (
+                    <Badge tone={pnlPositive ? "success" : "critical"}>
+                      {pnlPositive ? "+" : ""}
+                      {pnl.toFixed(2)}%
+                    </Badge>
+                  ) : (
+                    <span className="text-xs text-[#8a8a8a]">—</span>
+                  )}
+                </TableCell>
+              </TableRow>
             );
           })}
-        </tbody>
-      </table>
+        </TableBody>
+      </Table>
 
-      {/* Slot dots */}
-      <div className="mt-5 flex items-center gap-3">
-        <span className="text-[11px] text-muted">Slots used</span>
+      <div className="flex items-center gap-3 px-1">
+        <span className="text-xs text-[#616161]">Slots used</span>
         <div className="flex gap-1.5">
           {Array.from({ length: maxPositions }, (_, i) => (
             <div
               key={i}
-              className={`w-2.5 h-2.5 border ${
-                i < openCount ? "bg-accent border-accent" : "border-border"
+              className={`h-2.5 w-2.5 rounded-sm border ${
+                i < openCount
+                  ? "border-[#101010] bg-[#101010]"
+                  : "border-black/15 bg-[#f7f7f7]"
               }`}
             />
           ))}
         </div>
-        <span className="text-[11px] font-mono text-muted">{openCount}/{maxPositions}</span>
+        <span className="font-mono text-xs text-[#616161] tabular-nums">
+          {openCount}/{maxPositions}
+        </span>
       </div>
     </div>
   );

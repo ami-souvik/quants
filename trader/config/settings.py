@@ -86,9 +86,30 @@ class Settings(BaseSettings):
     initial_capital_inr: float = Field(default=1_000_000.0)
     max_position_pct: float = Field(default=0.15)
     max_open_positions: int = Field(default=5)
-    max_hold_days: int = Field(default=5)
+    max_hold_days: int = Field(default=15)
     circuit_breaker_drawdown: float = Field(default=0.10)
     daily_llm_budget_usd: float = Field(default=1.00)
+
+    # Autopilot & Gate rules
+    autopilot_enabled: bool = Field(default=True)
+    autopilot_max_position_pct: float = Field(default=0.10)
+    min_rr: float = Field(default=2.0)
+    min_score: float = Field(default=3.5)
+    event_window_days: int = Field(default=2)
+    event_unknown_policy: Literal["block", "allow"] = Field(default="block")
+    weekly_loss_brake: float = Field(default=0.03)
+    min_avg_traded_value_cr: float = Field(default=5.0)
+    stop_method: Literal["swing_low_or_atr", "atr_only", "swing_low_only"] = Field(
+        default="swing_low_or_atr"
+    )
+
+    # Slack alerts
+    slack_webhook_url: str = Field(default="")
+    slack_alerts_enabled: bool = Field(default=False)
+    dashboard_base_url: str = Field(default="http://localhost:3000")
+
+    # Multi-instance isolation
+    instance_id: str = Field(default="main")
 
     # FastAPI / Dashboard Auth
     api_key: str = Field(default="changeme-local-dev")

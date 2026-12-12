@@ -66,27 +66,28 @@ export function BenchmarkChart({ portfolioNav, benchmarks, initialCapital }: Pro
   return (
     <ResponsiveContainer width="100%" height={320}>
       <LineChart data={data} margin={{ top: 4, right: 16, bottom: 4, left: 16 }}>
-        <CartesianGrid strokeDasharray="3 3" stroke="#2d3142" />
+        <CartesianGrid strokeDasharray="3 3" stroke="#ebebeb" />
         <XAxis
           dataKey="date"
-          tick={{ fill: "#94a3b8", fontSize: 11 }}
-          axisLine={{ stroke: "#2d3142" }}
+          tick={{ fill: "#616161", fontSize: 11 }}
+          axisLine={{ stroke: "#e5e5e5" }}
           tickLine={false}
         />
         <YAxis
           tickFormatter={(v) => formatINR(v)}
-          tick={{ fill: "#94a3b8", fontSize: 11 }}
-          axisLine={{ stroke: "#2d3142" }}
+          tick={{ fill: "#616161", fontSize: 11 }}
+          axisLine={{ stroke: "#e5e5e5" }}
           tickLine={false}
           width={80}
         />
         <Tooltip
           contentStyle={{
-            backgroundColor: "#1a1d27",
-            border: "1px solid #2d3142",
-            borderRadius: 8,
-            color: "#e2e8f0",
-            fontSize: 11,
+            backgroundColor: "#ffffff",
+            border: "1px solid rgba(0,0,0,0.1)",
+            borderRadius: 10,
+            boxShadow: "0 8px 20px -4px rgba(0,0,0,0.12)",
+            color: "#101010",
+            fontSize: 12,
           }}
           formatter={(value: number, name: string) => {
             const label = LINES.find((l) => l.key === name)?.label ?? name;
@@ -95,7 +96,7 @@ export function BenchmarkChart({ portfolioNav, benchmarks, initialCapital }: Pro
         />
         <Legend
           formatter={(value) => LINES.find((l) => l.key === value)?.label ?? value}
-          wrapperStyle={{ color: "#94a3b8", fontSize: 11 }}
+          wrapperStyle={{ color: "#616161", fontSize: 11 }}
         />
         {LINES.map(({ key, color, dash }) => (
           <Line

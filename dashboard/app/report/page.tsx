@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState, useCallback } from "react";
+import { Input, PageHeader } from "@polaris-frame/ui";
 import {
   api,
   formatINR,
@@ -407,25 +408,20 @@ export default function ReportPage() {
     hasRunErrors || (report?.tickers ?? []).some((t) => t.errors.length > 0);
 
   return (
-    <div className="max-w-[1400px] mx-auto px-6 py-8 space-y-6">
-      {/* Page header */}
-      <div className="flex items-center justify-between pb-6 border-b border-border">
-        <div>
-          <h1 className="text-xl font-semibold text-text">Daily Run Report</h1>
-          <p className="text-[12px] text-subtle mt-0.5">
-            Full pipeline trace — agent outputs, errors, fills, and costs
-          </p>
-        </div>
-        <div className="flex items-center gap-3">
-          <input
+    <div className="space-y-4">
+      <PageHeader
+        title="Daily Run Report"
+        subtitle="Full pipeline trace — agent outputs, errors, fills, and costs"
+        actions={
+          <Input
             type="date"
             value={date}
             max={today()}
             onChange={(e) => setDate(e.target.value)}
-            className="bg-surface border border-border text-text text-[12px] px-3 py-1.5 rounded font-mono focus:outline-none focus:border-accent"
+            className="w-auto font-mono"
           />
-        </div>
-      </div>
+        }
+      />
 
       {/* Loading */}
       {loading && (

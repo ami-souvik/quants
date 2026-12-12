@@ -43,28 +43,29 @@ export function AgentHitRateChart({ agentHitRates }: Props) {
     <div className="space-y-3">
       <ResponsiveContainer width="100%" height={180}>
         <BarChart data={data} margin={{ top: 4, right: 8, bottom: 4, left: 0 }}>
-          <CartesianGrid strokeDasharray="3 3" stroke="#2d3142" vertical={false} />
+          <CartesianGrid strokeDasharray="3 3" stroke="#ebebeb" vertical={false} />
           <XAxis
             dataKey="agent"
-            tick={{ fill: "#94a3b8", fontSize: 11 }}
-            axisLine={{ stroke: "#2d3142" }}
+            tick={{ fill: "#616161", fontSize: 11 }}
+            axisLine={{ stroke: "#e5e5e5" }}
             tickLine={false}
           />
           <YAxis
             domain={[0, 100]}
             tickFormatter={(v) => `${v}%`}
-            tick={{ fill: "#94a3b8", fontSize: 11 }}
+            tick={{ fill: "#616161", fontSize: 11 }}
             axisLine={false}
             tickLine={false}
             width={36}
           />
           <Tooltip
             contentStyle={{
-              backgroundColor: "#1a1d27",
-              border: "1px solid #2d3142",
-              borderRadius: 8,
-              color: "#e2e8f0",
-              fontSize: 11,
+              backgroundColor: "#ffffff",
+              border: "1px solid rgba(0,0,0,0.1)",
+              borderRadius: 10,
+              boxShadow: "0 8px 20px -4px rgba(0,0,0,0.12)",
+              color: "#101010",
+              fontSize: 12,
             }}
             formatter={(value: number, name: string) =>
               name === "hit_rate" ? [`${value}%`, "Hit Rate"] : [value, name]

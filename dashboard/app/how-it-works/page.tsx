@@ -190,11 +190,12 @@ export default function HowItWorksPage() {
           <div className="flex-1 min-w-0">
             <h1 className="text-xl font-semibold text-text mb-3">How the System Works</h1>
             <p className="text-subtle max-w-2xl text-[13px] leading-relaxed">
-              Every weekday at <strong className="text-text">17:00 IST</strong> (after NSE market close),
-              an automated pipeline runs for all <strong className="text-text">15 large-cap Nifty 50 stocks</strong>.
-              Five LLM agents debate each stock sequentially, a Portfolio Manager produces a structured
-              trade decision, and a simulated fill is recorded in the paper ledger.
-              No real money is ever touched.
+              Every weekday at <strong className="text-text">16:30 IST</strong> (post-close) and{" "}
+              <strong className="text-text">08:30 IST</strong> (pre-market digest), the six-layer
+              autopilot pipeline runs on NSE delivery equities (CNC). LLMs propose research and
+              scorecards; deterministic Python code computes levels, sizing, the 14-rule autopilot
+              gate, next-open fills, and stop/target exits. Because the engine uses end-of-day
+              candles, alerts are sent after market close — never mid-session.
             </p>
           </div>
           <div className="flex flex-col gap-2 shrink-0">
@@ -211,10 +212,59 @@ export default function HowItWorksPage() {
         </div>
       </div>
 
+      {/* ── 6-layer architecture ─────────────────────────────────────────── */}
+      <div>
+        <SectionHeading>
+          <span className="text-accent font-mono">00</span> Six-Layer Autopilot Architecture
+        </SectionHeading>
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+          {[
+            {
+              step: "1. Profile",
+              kind: "DETERMINISTIC CODE",
+              desc: "Horizon, risk per trade, max positions, and autopilot switch stored in Postgres and merged with whitelisted rule overrides.",
+            },
+            {
+              step: "2. Discover",
+              kind: "DETERMINISTIC CODE",
+              desc: "Scans NSE 500 volume/price breakouts, results/order-win RSS catalysts, and FII/DII flows into up to 8 daily candidates.",
+            },
+            {
+              step: "3. Research",
+              kind: "LLM AGENTS",
+              desc: "News, Technical, Fundamentals, Bull/Bear debate, and ScorecardAgent produce sourced thesis bullets, risks, and 1–5 dimension scores.",
+            },
+            {
+              step: "4. Levels & Sizing",
+              kind: "DETERMINISTIC CODE",
+              desc: "Computes entry zone, ATR/swing-low stop, Target 1/2, net R:R after 28 bps costs, and share count from the risk rule.",
+            },
+            {
+              step: "5. Paper Engine & Gate",
+              kind: "DETERMINISTIC CODE",
+              desc: "Evaluates rules G1–G14, queues passing orders, fills at next session open + 3 bps (with gap check), and enforces stops/targets daily.",
+            },
+            {
+              step: "6. Review",
+              kind: "LLM + CODE",
+              desc: "Saturday 10:00 IST job computes hit rate, avg R, and per-rule stats from closed trades, writes lessons, and proposes whitelisted overrides.",
+            },
+          ].map((layer) => (
+            <div key={layer.step} className="border border-border bg-surface p-4 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-semibold text-sm text-text">{layer.step}</span>
+                <Chip>{layer.kind}</Chip>
+              </div>
+              <p className="text-[12px] text-subtle leading-relaxed">{layer.desc}</p>
+            </div>
+          ))}
+        </div>
+      </div>
+
       {/* ── daily pipeline overview ───────────────────────────────────────── */}
       <div>
         <SectionHeading>
-          <span className="text-accent font-mono">01</span> Daily Pipeline (17:00 IST, Mon–Fri)
+          <span className="text-accent font-mono">01</span> Daily Pipeline (16:30 IST, Mon–Fri)
         </SectionHeading>
 
         <div className="overflow-x-auto pb-2">

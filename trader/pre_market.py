@@ -1,19 +1,27 @@
 """
 Pre-market digest entry point (08:30 IST Mon–Fri).
 
-Currently a clean stub that validates paper trading mode and exits 0.
+Sends the Slack digest with today's queued orders and watchlist.
+Makes no new trading decisions. Skips NSE holidays.
 """
 from __future__ import annotations
 
 import logging
 import os
 import sys
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+from trader.alerts.slack import AlertEvent, send
+from trader.discovery.calendar import is_nse_holiday
+from trader.storage import postgres
 
 logging.basicConfig(
     level=os.environ.get("LOG_LEVEL", "INFO"),
     format="%(asctime)s | %(levelname)s | %(name)s | %(message)s",
 )
 logger = logging.getLogger(__name__)
+IST = ZoneInfo("Asia/Kolkata")
 
 
 def main() -> int:
@@ -21,7 +29,40 @@ def main() -> int:
     if raw not in ("1", "true", "yes"):
         logger.critical("PAPER_TRADING_MODE must be true. Aborting.")
         return 1
-    logger.info("Pre-market digest stub: nothing scheduled yet. Exiting cleanly.")
+
+    run_date = os.environ.get("TRADE_DATE") or datetime.now(IST).date().isoformat()
+    if is_nse_holiday(run_date):
+        logger.info("NSE holiday (%s) — skipping pre-market digest.", run_date)
+        return 0
+
+    try:
+        queued = postgres.get_pending_orders(status="QUEUED")
+        watchlist = postgres.get_watchlist()
+    except Exception as exc:
+        logger.warning("Pre-market digest DB read failed: %s", exc)
+        send(AlertEvent(
+            kind="RUN_FAILED",
+            severity="URGENT",
+            run_date=run_date,
+            payload={"job": "pre_market", "error": str(exc)},
+        ))
+        return 1
+
+    queued_syms = ", ".join(f"{o['symbol']}({o['qty']})" for o in queued) or "none"
+    skipped = [w for w in watchlist if w.get("status") == "SKIPPED"]
+    summary = f"Queued: {queued_syms} | Skipped: {len(skipped)}"
+
+    send(AlertEvent(
+        kind="DIGEST_PRE_MARKET",
+        severity="INFO",
+        run_date=run_date,
+        payload={
+            "queued_count": len(queued),
+            "watchlist_count": len(watchlist),
+            "summary": summary,
+        },
+    ))
+    logger.info("Pre-market digest completed for %s.", run_date)
     return 0
 
 

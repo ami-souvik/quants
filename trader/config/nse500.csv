@@ -1,0 +1,91 @@
+symbol,name,sector
+RELIANCE,Reliance Industries,Energy
+TCS,Tata Consultancy Services,IT
+HDFCBANK,HDFC Bank,Banking
+INFY,Infosys,IT
+ICICIBANK,ICICI Bank,Banking
+HINDUNILVR,Hindustan Unilever,FMCG
+ITC,ITC Limited,FMCG
+LT,Larsen & Toubro,Capital Goods
+AXISBANK,Axis Bank,Banking
+KOTAKBANK,Kotak Mahindra Bank,Banking
+BHARTIARTL,Bharti Airtel,Telecom
+MARUTI,Maruti Suzuki,Auto
+BAJFINANCE,Bajaj Finance,NBFC
+ASIANPAINT,Asian Paints,Paints
+ADANIENT,Adani Enterprises,Conglomerate
+SBIN,State Bank of India,Banking
+TITAN,Titan Company,Consumer Durables
+SUNPHARMA,Sun Pharmaceutical,Pharma
+ULTRACEMCO,UltraTech Cement,Cement
+WIPRO,Wipro,IT
+HCLTECH,HCL Technologies,IT
+TATAMOTORS,Tata Motors,Auto
+M&M,Mahindra & Mahindra,Auto
+NTPC,NTPC Limited,Power
+POWERGRID,Power Grid Corp,Power
+ONGC,Oil & Natural Gas Corp,Energy
+COALINDIA,Coal India,Metals & Mining
+TATASTEEL,Tata Steel,Metals & Mining
+JSWSTEEL,JSW Steel,Metals & Mining
+HINDALCO,Hindalco Industries,Metals & Mining
+BAJAJFINSV,Bajaj Finserv,NBFC
+NESTLEIND,Nestle India,FMCG
+BRITANNIA,Britannia Industries,FMCG
+DRREDDY,Dr. Reddy's Laboratories,Pharma
+CIPLA,Cipla,Pharma
+DIVISLAB,Divi's Laboratories,Pharma
+APOLLOHOSP,Apollo Hospitals,Healthcare
+EICHERMOT,Eicher Motors,Auto
+HEROMOTOCO,Hero MotoCorp,Auto
+BAJAJ-AUTO,Bajaj Auto,Auto
+TECHM,Tech Mahindra,IT
+LTIM,LTIMindtree,IT
+INDUSINDBK,IndusInd Bank,Banking
+BANKBARODA,Bank of Baroda,Banking
+PNB,Punjab National Bank,Banking
+BEL,Bharat Electronics,Capital Goods
+HAL,Hindustan Aeronautics,Capital Goods
+SIEMENS,Siemens India,Capital Goods
+ABB,ABB India,Capital Goods
+TRENT,Trent Limited,Retail
+ZOMATO,Eternal (Zomato),Consumer Tech
+DLF,DLF Limited,Real Estate
+GODREJPROP,Godrej Properties,Real Estate
+INDIGO,InterGlobe Aviation,Aviation
+ADANIPORTS,Adani Ports & SEZ,Infrastructure
+GRASIM,Grasim Industries,Cement
+AMBUJACEM,Ambuja Cements,Cement
+PIDILITIND,Pidilite Industries,Chemicals
+SRF,SRF Limited,Chemicals
+CHOLAFIN,Cholamandalam Investment,NBFC
+SHRIRAMFIN,Shriram Finance,NBFC
+PFC,Power Finance Corp,NBFC
+RECLTD,REC Limited,NBFC
+IRCTC,IRCTC Limited,Travel & Tourism
+VBL,Varun Beverages,FMCG
+TATACONSUM,Tata Consumer Products,FMCG
+PIDILITIND,Pidilite Industries,Chemicals
+HAVELLS,Havells India,Consumer Durables
+DIXON,Dixon Technologies,Electronics
+POLYCAB,Polycab India,Capital Goods
+PERSISTENT,Persistent Systems,IT
+COFORGE,Coforge,IT
+KPITTECH,KPIT Technologies,IT
+LUPIN,Lupin,Pharma
+AUROPHARMA,Aurobindo Pharma,Pharma
+TORNTPHARM,Torrent Pharmaceuticals,Pharma
+MAXHEALTH,Max Healthcare,Healthcare
+CUMMINSIND,Cummins India,Capital Goods
+BHARATFORG,Bharat Forge,Auto Ancillaries
+TVSMOTOR,TVS Motor Company,Auto
+MOTHERSON,Samvardhana Motherson,Auto Ancillaries
+GAIL,GAIL India,Energy
+BPCL,Bharat Petroleum,Energy
+IOC,Indian Oil Corp,Energy
+TATAPOWER,Tata Power,Power
+NHPC,NHPC Limited,Power
+CGPOWER,CG Power & Industrial,Capital Goods
+SUZLON,Suzlon Energy,Power
+RVNL,Rail Vikas Nigam,Infrastructure
+IRFC,Indian Railway Finance,NBFC
