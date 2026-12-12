@@ -12,10 +12,14 @@ export default function RootLayout({
 }: {
   children: React.ReactNode;
 }) {
+  const isMock =
+    process.env.IS_MOCK === "true" ||
+    process.env.NEXT_PUBLIC_IS_MOCK === "true";
+
   return (
     <html lang="en">
       <body className="antialiased">
-        <AppAdminShell>{children}</AppAdminShell>
+        <AppAdminShell isMock={isMock}>{children}</AppAdminShell>
       </body>
     </html>
   );

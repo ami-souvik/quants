@@ -94,6 +94,22 @@ export async function getHealth(): Promise<HealthResponse> {
     }
   }
 
+  let isMock =
+    process.env.IS_MOCK === "true" ||
+    process.env.NEXT_PUBLIC_IS_MOCK === "true";
+  if (!isMock) {
+    try {
+      const repRes = await pool.query<{ is_mock: string | null }>(
+        `SELECT macro->>'is_mock' AS is_mock FROM daily_reports ORDER BY run_date DESC LIMIT 1`
+      );
+      if (repRes.rows[0]?.is_mock === "true") {
+        isMock = true;
+      }
+    } catch {
+      // ignore if daily_reports unavailable
+    }
+  }
+
   return {
     status: "OK",
     last_run: lastRun,
@@ -102,6 +118,7 @@ export async function getHealth(): Promise<HealthResponse> {
     daily_llm_cost_usd: dailyCost,
     environment: process.env.ENVIRONMENT ?? process.env.NODE_ENV ?? "production",
     version: "1.0.0",
+    is_mock: isMock,
   };
 }
 

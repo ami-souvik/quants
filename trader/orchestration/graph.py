@@ -9,11 +9,10 @@ Graph flow (per ticker):
     → technical
     → fundamentals
     → bull_bear
-    → portfolio_manager   (with circuit-breaker enforcement)
+    → portfolio_manager   (read-only snapshot; circuit-breaker enforcement)
+    → scorecard           (6-dimension 1-5 research scorecard)
     → cost_guard          (alert if daily LLM budget exceeded)
-    → ledger_execute      (simulate fill, update positions)
-    → persist_dynamo      (write decisions + trades to DynamoDB)
-    → archive_s3          (save prompt/output blobs)
+    → persist_postgres    (write research agent decisions to Postgres)
   END
 
 Agents are module-level singletons (instantiated once, reused for all 15 tickers).
@@ -35,6 +34,7 @@ from trader.agents.fundamentals import FundamentalsAgent
 from trader.agents.models import TokenUsage, pm_hold_fallback
 from trader.agents.news_sentiment import NewsSentimentAgent
 from trader.agents.portfolio_manager import PortfolioManagerAgent
+from trader.agents.scorecard import ScorecardAgent
 from trader.agents.technical import TechnicalAgent
 from trader.ingestion.news import get_news_window_tag
 from trader.ledger.circuit_breaker import enforce_decision
@@ -54,13 +54,14 @@ _TTL_SECONDS = 30 * 24 * 3600
 
 @lru_cache(maxsize=1)
 def _agents() -> tuple:
-    """Lazy-init all 5 agents once; reused across all ticker runs."""
+    """Lazy-init all agents once; reused across all ticker runs."""
     return (
         NewsSentimentAgent(),
         TechnicalAgent(),
         FundamentalsAgent(),
         BullBearAgent(),
         PortfolioManagerAgent(),
+        ScorecardAgent(),
     )
 
 
@@ -228,6 +229,35 @@ def bull_bear_node(state: dict) -> dict:
     }
 
 
+def scorecard_node(state: dict) -> dict:
+    ticker = state["ticker"]
+    *_, scorecard_agent = _agents()
+    t0 = time.time()
+    output, usage, valid = scorecard_agent.run(
+        ticker=ticker,
+        name=state.get("company_name", ticker),
+        sector=state.get("sector", ""),
+        news_output=state.get("news_output") or {},
+        technical_output=state.get("technical_output") or {},
+        fundamentals_output=state.get("fundamentals_output") or {},
+        bull_bear_output=state.get("bull_bear_output") or {},
+    )
+    elapsed = int((time.time() - t0) * 1000)
+
+    tokens_used = dict(state.get("tokens_used", {}))
+    tokens_used["scorecard"] = usage.model_dump()
+    errors = list(state.get("errors", []))
+    if not valid:
+        errors.append(f"{ticker}:scorecard schema invalid")
+
+    return {
+        "scorecard_output": output.model_dump(),
+        "tokens_used": tokens_used,
+        "errors": errors,
+        "processing_time_ms": state.get("processing_time_ms", 0) + elapsed,
+    }
+
+
 def _build_pm_node(ledger: "PaperTradingLedger", daily_cost_ref: list[float]):
     """
     Closure that captures the ledger so the PM node can check circuit breakers.
@@ -265,6 +295,7 @@ def _build_pm_node(ledger: "PaperTradingLedger", daily_cost_ref: list[float]):
             nav=snapshot.get("nav_inr", 0.0),
             max_position_value=max_pos_value,
             is_restricted=state.get("is_restricted", False),
+            lessons_context=state.get("lessons_context", ""),
         )
 
         # Enforce circuit breakers on the LLM's decision
@@ -293,6 +324,7 @@ def _build_pm_node(ledger: "PaperTradingLedger", daily_cost_ref: list[float]):
 
         return {
             "pm_output": pm_output.model_dump(),
+            "pm_samples": list(getattr(pm_agent, "last_sample_decisions", [])),
             "tokens_used": tokens_used,
             "errors": errors,
             "processing_time_ms": state.get("processing_time_ms", 0) + elapsed,
@@ -314,47 +346,6 @@ def cost_guard_node(state: dict) -> dict:
             total_cost, settings.daily_llm_budget_usd,
         )
     return {}
-
-
-def _build_ledger_execute_node(ledger: "PaperTradingLedger"):
-    def ledger_execute_node(state: dict) -> dict:
-        ticker = state["ticker"]
-        pm = state.get("pm_output")
-        if not pm:
-            logger.info("[%s] No PM output — skipping fill", ticker)
-            return {"simulated_fill": None}
-
-        decision = pm.get("decision", "HOLD")
-        mdata = state.get("market_data", {})
-        close_price = mdata.get("close_price", 0.0)
-
-        if decision not in ("BUY", "EXIT") or close_price <= 0:
-            return {"simulated_fill": None}
-
-        fill = ledger.simulate_fill(
-            ticker=ticker,
-            decision=decision,
-            quantity_shares=pm.get("quantity_shares", 0),
-            close_price=close_price,
-            stop_loss_price=pm.get("stop_loss_price", 0.0),
-            target_price=pm.get("target_price", 0.0),
-            kill_conditions=pm.get("kill_conditions", []),
-            horizon_days=pm.get("horizon_days", 3),
-        )
-
-        if fill:
-            ledger.update_positions(
-                fill=fill,
-                stop_loss_price=pm.get("stop_loss_price", 0.0),
-                target_price=pm.get("target_price", 0.0),
-                kill_conditions=pm.get("kill_conditions", []),
-                horizon_days=pm.get("horizon_days", 3),
-            )
-            return {"simulated_fill": fill.as_dict()}
-
-        return {"simulated_fill": None}
-
-    return ledger_execute_node
 
 
 def _build_persist_postgres_node(date_str: str):
@@ -413,28 +404,6 @@ def _build_persist_postgres_node(date_str: str):
             except Exception as e:
                 logger.error("[%s] PostgreSQL put_decision failed for %s: %s", ticker, agent_name, e)
 
-        # Write TRADE item if there was a fill
-        fill = state.get("simulated_fill")
-        if fill:
-            import uuid
-            trade_item = {
-                "trade_id": fill.get("trade_id", str(uuid.uuid4())),
-                "date": date_str,
-                "ticker": ticker,
-                "side": fill.get("side", ""),
-                "qty": fill.get("qty", 0),
-                "price": fill.get("fill_price", 0.0),
-                "trade_value_inr": fill.get("trade_value_inr", 0.0),
-                "cost_inr": fill.get("total_cost_inr", 0.0),
-                "cost_bps": fill.get("cost_bps", 0.0),
-                "slippage_bps": 3.0,
-                "charges_breakdown": fill.get("charges_breakdown", {}),
-            }
-            try:
-                postgres.put_trade(trade_item)
-            except Exception as e:
-                logger.error("[%s] PostgreSQL put_trade failed: %s", ticker, e)
-
         return {}
 
     return persist_postgres_node
@@ -469,7 +438,6 @@ def build_ticker_graph(
         Compiled LangGraph StateGraph ready for .invoke(ticker_state_dict).
     """
     pm_node = _build_pm_node(ledger, daily_cost_ref)
-    ledger_node = _build_ledger_execute_node(ledger)
     persist_node = _build_persist_postgres_node(date_str)
 
     graph = StateGraph(TickerState)
@@ -480,9 +448,9 @@ def build_ticker_graph(
     graph.add_node("technical", technical_node)
     graph.add_node("fundamentals", fundamentals_node)
     graph.add_node("bull_bear", bull_bear_node)
+    graph.add_node("scorecard", scorecard_node)
     graph.add_node("portfolio_manager", pm_node)
     graph.add_node("cost_guard", cost_guard_node)
-    graph.add_node("ledger_execute", ledger_node)
     graph.add_node("persist_postgres", persist_node)
 
     graph.add_edge(START, "check_restrictions")
@@ -501,10 +469,10 @@ def build_ticker_graph(
     graph.add_edge("news_sentiment", "technical")
     graph.add_edge("technical", "fundamentals")
     graph.add_edge("fundamentals", "bull_bear")
-    graph.add_edge("bull_bear", "portfolio_manager")
+    graph.add_edge("bull_bear", "scorecard")
+    graph.add_edge("scorecard", "portfolio_manager")
     graph.add_edge("portfolio_manager", "cost_guard")
-    graph.add_edge("cost_guard", "ledger_execute")
-    graph.add_edge("ledger_execute", "persist_postgres")
+    graph.add_edge("cost_guard", "persist_postgres")
     graph.add_edge("persist_postgres", END)
 
     return graph.compile()

@@ -99,6 +99,7 @@ class Settings(BaseSettings):
     event_unknown_policy: Literal["block", "allow"] = Field(default="block")
     weekly_loss_brake: float = Field(default=0.03)
     min_avg_traded_value_cr: float = Field(default=5.0)
+    max_research_candidates: int = Field(default=8)
     stop_method: Literal["swing_low_or_atr", "atr_only", "swing_low_only"] = Field(
         default="swing_low_or_atr"
     )
@@ -123,6 +124,9 @@ class Settings(BaseSettings):
 
     # Dry-run (no DB writes, no fills)
     dry_run: bool = Field(default=False)
+
+    # Full end-to-end mock mode (mock market data, news, events, and LLM responses)
+    is_mock: bool = Field(default=False)
 
     # Schema retry behaviour
     agent_schema_retry_enabled: bool = Field(default=True)

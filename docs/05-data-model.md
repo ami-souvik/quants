@@ -1,0 +1,39 @@
+# 05 · Data Model & Migrations
+
+> Answers: Every Postgres table, who writes/reads it, its idempotency key, and migration history.  
+> Verified against commit: `82daa34` (Phase 1)
+
+Every table is scoped by `instance_id` (default `'main'`).
+
+## Tables
+
+| Table | Writer(s) | Reader(s) | Idempotency Key | Created / Altered By |
+| --- | --- | --- | --- | --- |
+| `profile` | Dashboard `/api/profile`, `/api/autopilot` | Step 0, Portfolio, Profile | `instance_id` | `003_autopilot_v1.sql` |
+| `pending_orders` | Step 5 (insert), Step 1 (status update) | Step 0, Pre-market, Portfolio | `(instance_id, created_date, symbol)` | `003_autopilot_v1.sql` |
+| `positions` | Step 1 (open), Step 2 (close) | Step 0, Portfolio, Review, Metrics | `ticker` (filtered by `instance_id`) | `schema.sql`, `003_autopilot_v1.sql` |
+| `trades` | Step 1 (`ENTRY`), Step 2 (`EXIT`) | Metrics, Review, G12 | `trade_id` | `schema.sql`, `003_autopilot_v1.sql` |
+| `nav_history` | Step 3 | Portfolio (`NavChart`), Analytics | `date` (filtered by `instance_id`) | `schema.sql`, `002`, `003` |
+| `portfolio_metrics` | Step 6 | Portfolio, Analytics | `run_date` | `002_precomputed_metrics.sql`, `003` |
+| `decisions` | Step 4 (`persist_postgres` node) | Decisions, Report | `(date, ticker, agent)` | `schema.sql`, `003_autopilot_v1.sql` |
+| `research_reports` | Step 6 | Stock deep dive (`/stock/[symbol]`) | `(instance_id, date, symbol)` | `003_autopilot_v1.sql` |
+| `gate_results` | Step 5 | Stock deep dive (`GateChecklist`), Review | `(instance_id, date, symbol)` | `003_autopilot_v1.sql` |
+| `watchlist_entries` | Step 6 | Watchlist (`/watchlist`), Pre-market | `(instance_id, date, symbol)` | `003_autopilot_v1.sql` |
+| `daily_reports` | Step 6 | Report (`/report`), Watchdog | `run_date` | `schema.sql`, `003_autopilot_v1.sql` |
+| `daily_logs` | `daily_run.py` | Logs (`/logs`) | `run_datetime` | `schema.sql`, `003_autopilot_v1.sql` |
+| `alerts` | `alerts/slack.py` | Portfolio (`AlertFeed`) | `dedupe_key` | `003_autopilot_v1.sql` |
+| `lessons` | `weekly_review.py` | Step 0 (`lessons_context`), Review | `id` (`week_start`) | `003_autopilot_v1.sql` |
+| `rule_proposals` | `weekly_review.py`, Dashboard | Review (`/review`) | `id` | `003_autopilot_v1.sql` |
+| `rule_overrides` | Dashboard proposal approval | Step 0 (`get_effective_rules`) | `(instance_id, key)` | `003_autopilot_v1.sql` |
+
+## Migrations
+
+1. `supabase/schema.sql` — Base schema + Better Auth tables + full snapshot.
+2. `supabase/migrations/002_precomputed_metrics.sql` — Precomputed `portfolio_metrics` and Nifty columns on `nav_history`.
+3. `supabase/migrations/003_autopilot_v1.sql` — Autopilot v1 tables, `instance_id`, exit tracking on `positions`/`trades`.
+
+## Where in code
+- [schema.sql](file:///Users/macbookair/Documents/projects/quants/supabase/schema.sql)
+- [002_precomputed_metrics.sql](file:///Users/macbookair/Documents/projects/quants/supabase/migrations/002_precomputed_metrics.sql)
+- [003_autopilot_v1.sql](file:///Users/macbookair/Documents/projects/quants/supabase/migrations/003_autopilot_v1.sql)
+- [postgres.py](file:///Users/macbookair/Documents/projects/quants/trader/storage/postgres.py)

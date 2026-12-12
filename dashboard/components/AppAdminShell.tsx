@@ -13,7 +13,13 @@ import {
 } from "@polaris-frame/ui";
 import "@polaris-frame/ui/styles.css";
 
-export function AppAdminShell({ children }: { children: React.ReactNode }) {
+export function AppAdminShell({
+  children,
+  isMock = false,
+}: {
+  children: React.ReactNode;
+  isMock?: boolean;
+}) {
   const pathname = usePathname();
   const router = useRouter();
 
@@ -27,7 +33,7 @@ export function AppAdminShell({ children }: { children: React.ReactNode }) {
           {linkChildren}
         </Link>
       )}
-      brand={{ name: "Quants", badgeText: "PAPER", href: "/" }}
+      brand={{ name: "Quants", badgeText: isMock ? "MOCK DATA" : "PAPER", href: "/" }}
       searchPlaceholder="Jump to section..."
       navItems={[
         { label: "Portfolio", href: "/", icon: <HomeIcon /> },
@@ -66,7 +72,17 @@ export function AppAdminShell({ children }: { children: React.ReactNode }) {
         text: "Paper Trading · CNC Delivery · NSE · Not Financial Advice",
       }}
     >
-      <div className="mx-auto max-w-[1280px] space-y-5">{children}</div>
+      <div className="mx-auto max-w-[1280px] space-y-5">
+        {isMock && (
+          <div className="border border-gold/40 bg-gold/10 px-3.5 py-2 text-[12px] font-mono text-gold flex items-center justify-between gap-2">
+            <span>
+              MOCK DATA MODE ACTIVE (IS_MOCK=true) — All market prices, news, and LLM responses are simulated fixtures.
+            </span>
+            <span className="shrink-0 font-semibold">MOCK DATA</span>
+          </div>
+        )}
+        {children}
+      </div>
     </AdminShell>
   );
 }

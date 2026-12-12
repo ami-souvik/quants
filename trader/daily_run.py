@@ -1,11 +1,11 @@
 """
-ECS Fargate entry point for the daily paper-trading run.
+GitHub Actions entry point for the post-close paper-trading run.
 
-Triggered by EventBridge at 17:00 IST Mon–Fri (11:30 UTC).
+Triggered by GitHub Actions at 16:30 IST Mon–Fri (11:00 UTC, `0 11 * * 1-5`).
 
 CRITICAL SAFETY GATES (checked before anything else):
 1. PAPER_TRADING_MODE must be True — exits hard if false.
-2. Kite order-placement methods are NEVER imported or called in Phase 1.
+2. Kite order-placement methods are NEVER imported or called.
 3. Daily run is idempotent — running twice on the same day is safe.
 """
 from __future__ import annotations
@@ -86,11 +86,21 @@ def main() -> int:
         run_state = run_daily(trade_date)
     except KeyboardInterrupt:
         logger.info("Run interrupted by user.")
-        _upload_log(_log_file, run_started_at)
+        _save_log_session(_log_file, run_started_at, trade_date)
         return 0
     except Exception as e:
         logger.exception("Daily run failed with unhandled exception: %s", e)
-        _upload_log(_log_file, run_started_at)
+        try:
+            from trader.alerts.slack import AlertEvent, send
+            send(AlertEvent(
+                kind="RUN_FAILED",
+                severity="URGENT",
+                run_date=trade_date,
+                payload={"job": "daily_run", "error": str(e)[:300]},
+            ))
+        except Exception:
+            pass
+        _save_log_session(_log_file, run_started_at, trade_date)
         return 1
 
     completed = run_state.get("completed_at")

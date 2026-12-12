@@ -11,8 +11,6 @@ from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 
-from trader.config.tickers import UNIVERSE
-
 _CSV_PATH = Path(__file__).resolve().parent.parent / "config" / "nse500.csv"
 
 
@@ -26,9 +24,6 @@ class TickerMeta:
 @lru_cache(maxsize=1)
 def _load_universe_map() -> dict[str, TickerMeta]:
     mapping: dict[str, TickerMeta] = {}
-    for t in UNIVERSE:
-        mapping[t.symbol] = TickerMeta(symbol=t.symbol, name=t.name, sector=t.sector)
-
     if _CSV_PATH.exists():
         with open(_CSV_PATH, "r", encoding="utf-8") as f:
             reader = csv.DictReader(f)

@@ -98,6 +98,7 @@ class TestSlackAlerts:
         get_settings.cache_clear()
 
     def test_holiday_blocks_digest_but_allows_run_failed(self, monkeypatch):
+        monkeypatch.setenv("IS_MOCK", "false")
         monkeypatch.setenv("SLACK_ALERTS_ENABLED", "true")
         monkeypatch.setenv("SLACK_WEBHOOK_URL", "https://hooks.slack.com/services/T00/B00/XXX")
         from trader.config.settings import get_settings
@@ -112,6 +113,14 @@ class TestSlackAlerts:
             assert send(digest, post_fn=lambda u, p: sent.append(p)) is False
             assert send(failed, post_fn=lambda u, p: sent.append(p)) is True
         assert len(sent) == 1
+
+        # When IS_MOCK=true, holiday check is ignored and digest sends
+        monkeypatch.setenv("IS_MOCK", "true")
+        get_settings.cache_clear()
+        with patch("trader.alerts.slack.postgres.insert_alert", return_value=True), \
+             patch("trader.alerts.slack.postgres.update_alert_delivery"):
+            assert send(digest, post_fn=lambda u, p: sent.append(p)) is True
+        assert len(sent) == 2
         get_settings.cache_clear()
 
 
@@ -150,3 +159,23 @@ class TestLedgerPropertiesAndKillSwitch:
         fill = execute_exit(ledger, pos, trig)
         assert fill is not None
         assert ledger.cash_inr >= 0
+
+
+def test_alert_kinds_emitted_from_expected_modules():
+    from pathlib import Path
+    root = Path(__file__).resolve().parent.parent
+    expected = {
+        "FILL_BUY": root / "orchestration" / "steps" / "settle_orders.py",
+        "ORDER_EXPIRED": root / "orchestration" / "steps" / "settle_orders.py",
+        "STOP_HIT": root / "orchestration" / "steps" / "exits_step.py",
+        "TARGET_HIT": root / "orchestration" / "steps" / "exits_step.py",
+        "TIME_EXIT": root / "orchestration" / "steps" / "exits_step.py",
+        "CIRCUIT_BREAKER": root / "orchestration" / "steps" / "mark.py",
+        "WEEKLY_LOSS_BRAKE": root / "orchestration" / "steps" / "mark.py",
+        "DATA_STALE": root / "orchestration" / "steps" / "preflight.py",
+        "DIGEST_POST_CLOSE": root / "orchestration" / "steps" / "publish.py",
+        "DIGEST_PRE_MARKET": root / "pre_market.py",
+        "WEEKLY_REVIEW": root / "weekly_review.py",
+    }
+    for kind, path in expected.items():
+        assert kind in path.read_text(encoding="utf-8"), f"{kind} missing from {path}"

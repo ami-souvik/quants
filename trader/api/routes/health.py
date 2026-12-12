@@ -73,4 +73,5 @@ def get_health() -> HealthResponse:
         autopilot_enabled=autopilot_enabled,
         queued_orders_count=queued_orders_count,
         instance_id=settings.instance_id,
+        is_mock=settings.is_mock,
     )

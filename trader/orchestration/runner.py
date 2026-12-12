@@ -19,8 +19,9 @@ import time
 from datetime import datetime, date
 from zoneinfo import ZoneInfo
 
+from trader.alerts.slack import AlertEvent, send
 from trader.config.settings import get_settings
-from trader.config.tickers import UNIVERSE, get_ticker
+from trader.discovery.calendar import check_corporate_events, is_nse_holiday, prev_trading_day
 from trader.ingestion.corporate_actions import fetch_corporate_actions
 from trader.ingestion.fii_dii import fetch_fii_dii_flows
 from trader.ingestion.market_data import (
@@ -29,9 +30,17 @@ from trader.ingestion.market_data import (
     fetch_nifty50_index,
 )
 from trader.ingestion.news import fetch_news_for_ticker
+from trader.ingestion.restrictions import check_restriction_status
 from trader.ledger.paper_trade import PaperTradingLedger
 from trader.orchestration.graph import build_ticker_graph
-from trader.orchestration.state import DailyRunState, empty_ticker_state
+from trader.orchestration.state import DailyRunState
+from trader.orchestration.steps.decide import run_decide_step
+from trader.orchestration.steps.exits_step import run_exits_step
+from trader.orchestration.steps.mark import run_mark_step
+from trader.orchestration.steps.preflight import run_preflight
+from trader.orchestration.steps.publish import run_publish_step
+from trader.orchestration.steps.research import run_research_step
+from trader.orchestration.steps.settle_orders import settle_queued_orders
 from trader.storage import postgres
 
 logger = logging.getLogger(__name__)
@@ -280,7 +289,12 @@ def _build_market_data(ticker: str, trade_date: date) -> dict:
     Fetch OHLCV, compute technical indicators, and assemble the market_data dict
     that flows into the TickerState.
     """
-    df = fetch_eod_ohlcv(ticker, days=30)
+    settings = get_settings()
+    if settings.is_mock:
+        from trader.mock_data import mock_ohlcv_df
+        df = mock_ohlcv_df(ticker, trade_date.isoformat(), days=30)
+    else:
+        df = fetch_eod_ohlcv(ticker, days=30)
     if df.empty:
         raise ValueError(f"No OHLCV data for {ticker}")
 
@@ -289,14 +303,28 @@ def _build_market_data(ticker: str, trade_date: date) -> dict:
     last_row = df.iloc[-1]
     close_price = float(last_row["close"])
 
-    # Build last-5d OHLCV list for the technical agent
+    # Build last-5d OHLCV list for the technical agent & full 30d bars for levels/gate
     last_5d = df.tail(5)[["date", "open", "high", "low", "close", "volume"]].copy()
     last_5d["date"] = last_5d["date"].astype(str)
     last_5d_list = last_5d.to_dict(orient="records")
 
+    bars_df = df[["date", "open", "high", "low", "close", "volume"]].copy()
+    bars_df["date"] = bars_df["date"].astype(str)
+    bars_list = bars_df.to_dict(orient="records")
+
+    tail_20 = bars_list[-20:] if len(bars_list) >= 20 else bars_list
+    avg_tv_cr = (
+        sum(float(b["close"]) * float(b.get("volume", 0)) for b in tail_20) / len(tail_20) / 1e7
+        if tail_20 else 0.0
+    )
+    latest_date = str(bars_list[-1]["date"])[:10] if bars_list else ""
+
     return {
         "close_price": close_price,
         "last_5d_ohlcv": last_5d_list,
+        "bars": bars_list,
+        "avg_traded_value_cr": round(avg_tv_cr, 2),
+        "latest_bar_date": latest_date,
         "macro_context": {},       # populated by _build_macro_context() in runner
         "known_fundamentals": {},  # Phase 1: empty; agents note staleness
         **indicators,
@@ -378,249 +406,332 @@ def _persist_open_positions(ledger: PaperTradingLedger, date_str: str) -> None:
 
 
 
+def _load_effective_rules_and_lessons():
+    """Load profile, whitelisted overrides, and latest 5 lessons from Postgres."""
+    profile = None
+    overrides = {}
+    lessons_text = ""
+    try:
+        profile = postgres.get_profile()
+        overrides = postgres.get_rule_overrides()
+        lessons = postgres.get_lessons(limit=5)
+        if lessons:
+            lessons_text = "\n".join(f"- [{l.get('week_start', '')}] {l.get('text', '')}" for l in lessons)
+    except Exception as exc:
+        logger.debug("Profile/lessons lookup skipped: %s", exc)
+    rules = get_effective_rules(profile=profile, overrides=overrides)
+    return rules, lessons_text
+
+
+def _df_to_bars(df) -> list[dict]:
+    if df is None or df.empty:
+        return []
+    sub = df[["date", "open", "high", "low", "close", "volume"]].copy()
+    sub["date"] = sub["date"].astype(str)
+    return sub.to_dict(orient="records")
+
+
+def _fetch_bars_for_date(symbol: str, target_date: str, days: int = 30) -> list[dict]:
+    settings = get_settings()
+    if settings.is_mock:
+        from trader.mock_data import mock_ohlcv_df
+        df = mock_ohlcv_df(symbol, target_date, days=days)
+    else:
+        df = fetch_eod_ohlcv(symbol, days=days)
+    return _df_to_bars(df)
+
+
+def _run_catchup_if_needed(today_str: str, settings) -> None:
+    """
+    If prior trading days have no completed run, run Steps 0-3 only (oldest first)
+    for up to 5 missed trading days. Beyond 5 missed days, emit RUN_FAILED.
+    """
+    if settings.is_mock or settings.dry_run:
+        return
+    try:
+        nav_hist = postgres.get_nav_history()
+        if not nav_hist:
+            return
+        last_completed = str(nav_hist[-1].get("date", ""))[:10]
+    except Exception:
+        return
+
+    missed: list[str] = []
+    cur = prev_trading_day(today_str)
+    while cur.isoformat() > last_completed and len(missed) <= 6:
+        if not is_nse_holiday(cur):
+            missed.append(cur.isoformat())
+        cur = prev_trading_day(cur)
+
+    if len(missed) > 5:
+        send(AlertEvent(
+            kind="RUN_FAILED",
+            severity="URGENT",
+            run_date=today_str,
+            payload={"job": "catchup", "error": f"Missed {len(missed)} trading days (>5 cap). Manual backfill needed."},
+        ))
+        missed = missed[:5]
+
+    for missed_date in reversed(missed):
+        logger.info("[catchup] Running Steps 0-3 for missed trading day %s", missed_date)
+        pre = run_preflight(
+            trade_date=missed_date,
+            db=postgres,
+            load_ledger_fn=_load_ledger,
+            fetch_ref_bars_fn=lambda d: _fetch_bars_for_date("RELIANCE", d, days=5),
+            settings=settings,
+        )
+        if not pre.should_run or pre.ledger is None or pre.rules is None:
+            continue
+        settle_queued_orders(
+            trade_date=missed_date,
+            ledger=pre.ledger,
+            queued_orders=pre.queued_orders,
+            max_open_positions=pre.rules.max_open_positions,
+            db=postgres,
+            fetch_bars_fn=lambda s, md=missed_date: _fetch_bars_for_date(s, md, days=10),
+        )
+        run_exits_step(
+            trade_date=missed_date,
+            ledger=pre.ledger,
+            db=postgres,
+            fetch_bars_fn=lambda s, md=missed_date: _fetch_bars_for_date(s, md, days=30),
+        )
+        holding_prices = {}
+        for sym, pos in pre.ledger.positions.items():
+            if pos.qty > 0:
+                bars = _fetch_bars_for_date(sym, missed_date, days=5)
+                if bars:
+                    holding_prices[sym] = float(bars[-1]["close"])
+        run_mark_step(
+            trade_date=missed_date,
+            ledger=pre.ledger,
+            holding_prices=holding_prices,
+            rules=pre.rules,
+            db=postgres,
+            persist_nav=True,
+        )
+        _persist_open_positions(pre.ledger, missed_date)
+
+
 def run_daily(trade_date_str: str | None = None) -> DailyRunState:
     """
-    Execute the full daily pipeline for all 15 tickers.
-
-    Args:
-        trade_date_str: "yyyy-mm-dd"; defaults to today in IST.
-
-    Returns:
-        DailyRunState summarising the completed run.
+    Thin orchestrator for the 6-step post-close autopilot pipeline (Steps 0-6).
     """
     from trader.storage.report import build_report, persist_report
 
     settings = get_settings()
-
     if trade_date_str is None:
         trade_date_str = datetime.now(IST).date().isoformat()
 
     started_at = datetime.now(IST).isoformat()
     run_errors: list[str] = []
-
-    logger.info("=== Daily run starting for %s ===", trade_date_str)
+    logger.info("=== Post-close run starting for %s ===", trade_date_str)
     trade_date = date.fromisoformat(trade_date_str)
 
-    # ── LLM backend pre-flight ─────────────────────────────────────────────────
-    _log_llm_backends(settings)
-    _check_ollama_if_needed(settings)
+    _run_catchup_if_needed(trade_date_str, settings)
 
-    # ── Idempotency check ─────────────────────────────────────────────────────
-    if postgres.daily_run_already_completed(trade_date_str):
-        logger.info("Daily run for %s already completed — exiting.", trade_date_str)
+    # ── Step 0: Preflight ─────────────────────────────────────────────────────
+    pre = run_preflight(
+        trade_date=trade_date_str,
+        db=postgres,
+        load_ledger_fn=_load_ledger,
+        fetch_ref_bars_fn=lambda d: _fetch_bars_for_date("RELIANCE", d, days=5),
+        settings=settings,
+    )
+    for alert in pre.alerts:
+        send(alert)
+    if not pre.should_run or pre.ledger is None or pre.rules is None:
+        if pre.skip_reason == "STALE_DATA":
+            raise RuntimeError(f"DATA_STALE for {trade_date_str}")
         return DailyRunState(
             run_date=trade_date_str,
-            tickers=[t.symbol for t in UNIVERSE],
+            tickers=[],
             ticker_states={},
             portfolio={},
             total_cost_usd=0.0,
-            completed_at=None,
+            completed_at=datetime.now(IST).isoformat() if pre.skip_reason == "HOLIDAY" else None,
         )
 
-    # ── Load shared data ───────────────────────────────────────────────────────
-    logger.info("Fetching Nifty 50 index data…")
-    try:
-        nifty_df = fetch_nifty50_index(days=30)
-    except Exception as e:
-        logger.warning("Nifty 50 fetch failed: %s — macro context will be empty.", e)
-        run_errors.append(f"Nifty50 fetch failed: {e}")
-        nifty_df = None
+    rules = pre.rules
+    ledger = pre.ledger
+    all_alerts: list[AlertEvent] = []
 
-    macro_ctx = _build_macro_context(nifty_df)
-
-    logger.info("Fetching FII/DII flows…")
-    try:
-        fii_dii = fetch_fii_dii_flows(trade_date)
-    except Exception as e:
-        logger.warning("FII/DII fetch failed: %s — using zeros.", e)
-        run_errors.append(f"FII/DII fetch failed: {e}")
-        fii_dii = {"fii_net_buy_cr": 0.0, "dii_net_buy_cr": 0.0, "date": "", "source": "unavailable"}
-
-    # ── Load ledger ────────────────────────────────────────────────────────────
-    ledger = _load_ledger(trade_date_str)
-
-    # Advance day: increment days_held for all open positions
-    # Current prices needed; fetch from yesterday's close as proxy
-    current_prices: dict[str, float] = {}
-    for t in UNIVERSE:
+    if settings.is_mock:
+        logger.info("IS_MOCK=true — using mock market data, news, events, and LLM responses.")
+        from trader.mock_data import MockTickerGraph, mock_event_check, mock_fii_dii, mock_news_for_ticker, mock_nifty50_df
+        nifty_df = mock_nifty50_df(trade_date_str, days=30)
+        macro_ctx = _build_macro_context(nifty_df)
+        macro_ctx["is_mock"] = True
+        fii_dii = mock_fii_dii(trade_date)
+        compiled_graph = MockTickerGraph()
+    else:
+        _log_llm_backends(settings)
+        _check_ollama_if_needed(settings)
         try:
-            df = fetch_eod_ohlcv(t.symbol, days=2)
-            if not df.empty:
-                current_prices[t.symbol] = float(df.iloc[-1]["close"])
-        except Exception:
-            pass
-    ledger.advance_day(current_prices)
-
-    # ── Build the compiled graph (once, reused for all 15 tickers) ────────────
-    daily_cost_ref: list[float] = [0.0]
-    compiled_graph = build_ticker_graph(ledger, daily_cost_ref, trade_date_str)
-
-    # ── Run per-ticker pipeline ────────────────────────────────────────────────
-    run_state = DailyRunState(
-        run_date=trade_date_str,
-        tickers=[t.symbol for t in UNIVERSE],
-        ticker_states={},
-        portfolio={},
-        total_cost_usd=0.0,
-        completed_at=None,
-    )
-
-    for ticker_cfg in UNIVERSE:
-        ticker = ticker_cfg.symbol
-        logger.info("--- Processing %s (%s) ---", ticker, ticker_cfg.name)
-        t0 = time.time()
-
-        try:
-            # ── Ingestion ──────────────────────────────────────────────────────
-            market_data = _build_market_data(ticker, trade_date)
-            market_data["macro_context"] = macro_ctx
-
-            news_articles = fetch_news_for_ticker(
-                ticker=ticker,
-                company_name=ticker_cfg.name,
-                agent_name="news_sentiment",
-                hours_back=24,
-            )
-            try:
-                corp_actions = fetch_corporate_actions(ticker, days_window=7)
-            except Exception as e:
-                logger.warning("Corp actions fetch failed for %s: %s", ticker, e)
-                corp_actions = []
-
-            # ── Assemble TickerState ───────────────────────────────────────────
-            portfolio_snap = ledger.portfolio_snapshot({ticker: market_data["close_price"]})
-            current_pos = ledger.current_position_for(ticker)
-
-            # Auto-exit positions held beyond max_hold_days
-            pos = ledger.positions.get(ticker)
-            is_overdue = pos is not None and pos.qty > 0 and pos.days_held >= settings.max_hold_days
-
-            state = empty_ticker_state(
-                ticker=ticker,
-                company_name=ticker_cfg.name,
-                sector=ticker_cfg.sector,
-            )
-            state.update({
-                "market_data": market_data,
-                "news_articles": news_articles,
-                "corporate_actions": corp_actions,
-                "fii_dii": fii_dii,
-                "portfolio_snapshot": portfolio_snap,
-                "current_position": current_pos,
-                "is_restricted": False,  # TODO: plug in real ASM/GSM check
-            })
-
-            # If overdue, force EXIT directly (skip LLM pipeline)
-            if is_overdue:
-                logger.info("[%s] Auto-EXIT: held %d days (max=%d)", ticker, pos.days_held, settings.max_hold_days)
-                from trader.agents.models import pm_hold_fallback
-                auto_exit = pm_hold_fallback(ticker).model_copy(update={
-                    "decision": "EXIT",
-                    "primary_thesis": f"Auto-exit: position held {pos.days_held} days (max {settings.max_hold_days}).",
-                })
-                state["pm_output"] = auto_exit.model_dump()
-                # Simulate the fill manually
-                fill = ledger.simulate_fill(
-                    ticker=ticker,
-                    decision="EXIT",
-                    quantity_shares=0,  # uses pos.qty
-                    close_price=market_data["close_price"],
-                )
-                if fill:
-                    ledger.update_positions(fill)
-                    state["simulated_fill"] = fill.as_dict()
-
-            else:
-                # ── Run LangGraph pipeline ─────────────────────────────────────
-                result = compiled_graph.invoke(state)
-                state = result
-
+            nifty_df = fetch_nifty50_index(days=30)
         except Exception as e:
-            logger.exception("Pipeline failed for %s: %s", ticker, e)
-            state["errors"] = state.get("errors", []) + [f"Pipeline error: {e}"]
+            logger.warning("Nifty 50 fetch failed: %s — macro context will be empty.", e)
+            run_errors.append(f"Nifty50 fetch failed: {e}")
+            nifty_df = None
+        macro_ctx = _build_macro_context(nifty_df)
+        try:
+            fii_dii = fetch_fii_dii_flows(trade_date)
+        except Exception as e:
+            logger.warning("FII/DII fetch failed: %s — using zeros.", e)
+            run_errors.append(f"FII/DII fetch failed: {e}")
+            fii_dii = {"fii_net_buy_cr": 0.0, "dii_net_buy_cr": 0.0, "date": "", "source": "unavailable"}
+        daily_cost_ref: list[float] = [0.0]
+        compiled_graph = build_ticker_graph(ledger, daily_cost_ref, trade_date_str)
 
-        elapsed_ms = int((time.time() - t0) * 1000)
-        state["processing_time_ms"] = elapsed_ms
-        run_state["ticker_states"][ticker] = state
+    if settings.is_mock:
+        daily_cost_ref = [0.0]
 
-        total_ticker_cost = sum(
-            v.get("cost_usd", 0.0) for v in state.get("tokens_used", {}).values()
-        )
-        run_state["total_cost_usd"] += total_ticker_cost
+    # ── Step 1: Settle queued orders at today's open ──────────────────────────
+    settle_res = settle_queued_orders(
+        trade_date=trade_date_str,
+        ledger=ledger,
+        queued_orders=pre.queued_orders,
+        max_open_positions=rules.max_open_positions,
+        db=postgres,
+        fetch_bars_fn=lambda s: _fetch_bars_for_date(s, trade_date_str, days=5),
+    )
+    all_alerts.extend(settle_res.alerts)
 
-        # ── Per-ticker summary block ───────────────────────────────────────────
-        _log_ticker_summary(ticker, state, elapsed_ms, run_state["total_cost_usd"])
+    # ── Step 2: Deterministic exits on open positions ─────────────────────────
+    exit_res = run_exits_step(
+        trade_date=trade_date_str,
+        ledger=ledger,
+        db=postgres,
+        fetch_bars_fn=lambda s: _fetch_bars_for_date(s, trade_date_str, days=30),
+        is_restricted_fn=lambda s: check_restriction_status(s, trade_date_str) == "RESTRICTED",
+    )
+    all_alerts.extend(exit_res.alerts)
 
-    # ── End of run: persist positions + NAV ───────────────────────────────────
-    _persist_open_positions(ledger, trade_date_str)
+    # ── Step 3: Mark to market & circuit breakers ─────────────────────────────
+    holding_prices: dict[str, float] = {}
+    for sym, pos in ledger.positions.items():
+        if pos.qty > 0:
+            bars = _fetch_bars_for_date(sym, trade_date_str, days=5)
+            if bars:
+                holding_prices[sym] = float(bars[-1]["close"])
 
-    nifty_close = 0.0
+    nifty_close = float(nifty_df["close"].dropna().iloc[-1]) if (nifty_df is not None and not nifty_df.empty) else 0.0
     nifty_1d_pct = macro_ctx.get("nifty_1d_pct", 0.0)
-    if nifty_df is not None and not nifty_df.empty:
-        nifty_close = float(nifty_df["close"].dropna().iloc[-1])
 
-    prev_nav = None
-    try:
-        from datetime import timedelta
-        prev_date = (date.fromisoformat(trade_date_str) - timedelta(days=1)).isoformat()
-        prev_nav_item = postgres.get_nav(prev_date)
-        if prev_nav_item:
-            prev_nav = float(prev_nav_item.get("nav_inr", 0))
-    except Exception:
-        pass
+    mark_pre = run_mark_step(
+        trade_date=trade_date_str,
+        ledger=ledger,
+        holding_prices=holding_prices,
+        rules=rules,
+        db=postgres,
+        nifty_close=nifty_close,
+        nifty_1d_pct=nifty_1d_pct,
+        persist_nav=False,
+    )
+    all_alerts.extend(mark_pre.alerts)
 
-    nav_snap = ledger.calculate_nav(
-        current_prices={t.symbol: current_prices.get(t.symbol, 0.0) for t in UNIVERSE},
-        previous_nav_inr=prev_nav,
+    # ── Step 4: Discover & Research (the only LLM step) ─────────────────────
+    research_res = run_research_step(
+        trade_date=trade_date_str,
+        rules=rules,
+        ledger=ledger,
+        compiled_graph=compiled_graph,
+        daily_cost_ref=daily_cost_ref,
+        macro_ctx=macro_ctx,
+        fii_dii=fii_dii,
+        lessons_context=pre.lessons_context,
+        max_candidates=settings.max_research_candidates,
+        fetch_bars_fn=lambda s: _fetch_bars_for_date(s, trade_date_str, days=30),
+        build_market_data_fn=lambda s: _build_market_data(s, trade_date),
+        fetch_news_fn=(
+            (lambda s, _n: mock_news_for_ticker(s, trade_date_str))
+            if settings.is_mock
+            else (lambda s, n: fetch_news_for_ticker(ticker=s, company_name=n, agent_name="news_sentiment", hours_back=24))
+        ),
+        fetch_corp_actions_fn=(lambda s: []) if settings.is_mock else (lambda s: fetch_corporate_actions(s, days_window=7)),
+        restriction_status_fn=lambda s: check_restriction_status(s, trade_date_str),
     )
 
-    skipped = sum(
-        1 for s in run_state["ticker_states"].values() if s.get("skip_reason")
+    for sym, st in research_res.ticker_states.items():
+        _log_ticker_summary(sym, st, st.get("processing_time_ms", 0), research_res.total_cost_usd)
+
+    # ── Step 5: Deterministic levels, 14-rule gate, queue orders ──────────────
+    decide_res = run_decide_step(
+        trade_date=trade_date_str,
+        rules=rules,
+        ledger=ledger,
+        candidates=research_res.candidates,
+        ticker_states=research_res.ticker_states,
+        daily_llm_cost_usd=research_res.total_cost_usd,
+        weekly_return_pct=mark_pre.weekly_return_pct,
+        stopped_out_dates=exit_res.stopped_out_dates,
+        db=postgres,
+        event_check_fn=(
+            (lambda s: mock_event_check(s))
+            if settings.is_mock
+            else (lambda s: check_corporate_events(s, trade_date_str, rules.event_window_days))
+        ),
+        restriction_status_fn=lambda s: check_restriction_status(s, trade_date_str),
     )
-    decisions_made = len(UNIVERSE) - skipped
-    schema_errors = sum(len(s.get("errors", [])) for s in run_state["ticker_states"].values())
 
-    nav_item = {
-        "date": trade_date_str,
-        **nav_snap.as_dict(),
-        "nifty50_close": nifty_close,
-        "nifty50_daily_return_pct": nifty_1d_pct,
-        "total_llm_cost_usd_today": run_state["total_cost_usd"],
-        "decisions_made": decisions_made,
-        "decisions_skipped": skipped,
-        "schema_error_count": schema_errors,
-    }
-    try:
-        postgres.put_nav(nav_item)
-    except Exception as e:
-        logger.error("Failed to persist NAV for %s: %s", trade_date_str, e)
+    # Persist final NAV with decision/error counts
+    skipped = sum(1 for s in research_res.ticker_states.values() if s.get("skip_reason"))
+    decisions_made = len(research_res.candidates) - skipped
+    schema_errors = sum(len(s.get("errors", [])) for s in research_res.ticker_states.values())
 
-    if not settings.dry_run:
-        _persist_precomputed_metrics(trade_date_str, settings)
+    mark_final = run_mark_step(
+        trade_date=trade_date_str,
+        ledger=ledger,
+        holding_prices=holding_prices,
+        rules=rules,
+        db=postgres,
+        nifty_close=nifty_close,
+        nifty_1d_pct=nifty_1d_pct,
+        daily_llm_cost_usd=research_res.total_cost_usd,
+        decisions_made=decisions_made,
+        decisions_skipped=skipped,
+        schema_error_count=schema_errors,
+        persist_nav=True,
+    )
 
     completed_at = datetime.now(IST).isoformat()
-    run_state["completed_at"] = completed_at
-    run_state["portfolio"] = nav_snap.as_dict()
-
-    logger.info(
-        "=== Run complete %s | NAV=₹%.0f | cost=$%.4f | %d tickers (%d skipped) ===",
-        trade_date_str, nav_snap.nav_inr, run_state["total_cost_usd"], len(UNIVERSE), skipped,
+    run_state = DailyRunState(
+        run_date=trade_date_str,
+        tickers=[c.symbol for c in research_res.candidates],
+        ticker_states=research_res.ticker_states,
+        portfolio=mark_final.nav_snapshot.as_dict(),
+        total_cost_usd=research_res.total_cost_usd,
+        completed_at=completed_at,
     )
 
-    # ── Persist comprehensive daily report ────────────────────────────────────
-    try:
-        report = build_report(
-            run_state=run_state,
-            macro_ctx=macro_ctx,
-            fii_dii=fii_dii,
-            nifty_close=nifty_close,
-            started_at=started_at,
-            run_errors=run_errors,
-        )
-        persist_report(report)
-    except Exception as e:
-        logger.error("Failed to build/persist daily report: %s", e)
+    # ── Step 6: Publish ───────────────────────────────────────────────────────
+    run_publish_step(
+        trade_date=trade_date_str,
+        ledger=ledger,
+        nav_snap=mark_final.nav_snapshot,
+        research_records=decide_res.research_records,
+        watchlist_records=decide_res.watchlist_records,
+        alert_events=all_alerts,
+        run_state=run_state,
+        macro_ctx=macro_ctx,
+        fii_dii=fii_dii,
+        nifty_close=nifty_close,
+        started_at=started_at,
+        run_errors=run_errors,
+        db=postgres,
+        persist_positions_fn=_persist_open_positions,
+        persist_metrics_fn=lambda: _persist_precomputed_metrics(trade_date_str, settings),
+        build_report_fn=build_report,
+        persist_report_fn=persist_report,
+        dry_run=settings.dry_run,
+    )
 
+    logger.info(
+        "=== Run complete %s | NAV=₹%.0f | cost=$%.4f | %d candidates (%d queued) ===",
+        trade_date_str, mark_final.nav_snapshot.nav_inr, research_res.total_cost_usd,
+        len(research_res.candidates), len(decide_res.selected_orders),
+    )
     return run_state
 
 

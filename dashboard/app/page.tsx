@@ -126,6 +126,7 @@ export default async function DashboardPage() {
         })`}
         actions={
           <div className="flex items-center gap-2">
+            {health.is_mock && <Badge tone="warning">MOCK DATA</Badge>}
             <Badge tone={autopilotOn ? "info" : "warning"}>
               {autopilotOn ? "AUTOPILOT ON" : "AUTOPILOT OFF"}
             </Badge>

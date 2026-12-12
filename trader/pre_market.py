@@ -6,6 +6,7 @@ Makes no new trading decisions. Skips NSE holidays.
 """
 from __future__ import annotations
 
+from trader.main import settings
 import logging
 import os
 import sys
@@ -30,8 +31,11 @@ def main() -> int:
         logger.critical("PAPER_TRADING_MODE must be true. Aborting.")
         return 1
 
+    from trader.config.settings import get_settings
+    settings = get_settings()
+
     run_date = os.environ.get("TRADE_DATE") or datetime.now(IST).date().isoformat()
-    if is_nse_holiday(run_date):
+    if not settings.is_mock and is_nse_holiday(run_date):
         logger.info("NSE holiday (%s) — skipping pre-market digest.", run_date)
         return 0
 
