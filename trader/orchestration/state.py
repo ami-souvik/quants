@@ -35,7 +35,10 @@ class TickerState(TypedDict):
     technical_output: dict | None
     fundamentals_output: dict | None
     bull_bear_output: dict | None
+    scorecard_output: dict | None
     pm_output: dict | None
+    pm_samples: list[str]
+    lessons_context: str
 
     # Ledger result (populated by ledger_execute node)
     simulated_fill: dict | None  # SimulatedFill as dict, or None if no fill
@@ -75,7 +78,10 @@ def empty_ticker_state(ticker: str, company_name: str, sector: str) -> TickerSta
         technical_output=None,
         fundamentals_output=None,
         bull_bear_output=None,
+        scorecard_output=None,
         pm_output=None,
+        pm_samples=[],
+        lessons_context="",
         simulated_fill=None,
         skip_reason=None,
         tokens_used={},

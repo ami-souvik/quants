@@ -33,6 +33,7 @@ export interface HealthResponse {
   autopilot_enabled?: boolean;
   queued_orders_count?: number;
   instance_id?: string;
+  is_mock?: boolean;
 }
 
 export interface PositionResponse {

@@ -35,6 +35,7 @@ class HealthResponse(BaseModel):
     autopilot_enabled: bool = True
     queued_orders_count: int = 0
     instance_id: str = "main"
+    is_mock: bool = False
 
 
 # ─── Positions ───────────────────────────────────────────────────────────────

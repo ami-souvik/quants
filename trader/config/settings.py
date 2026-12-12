@@ -124,6 +124,9 @@ class Settings(BaseSettings):
     # Dry-run (no DB writes, no fills)
     dry_run: bool = Field(default=False)
 
+    # Full end-to-end mock mode (mock market data, news, events, and LLM responses)
+    is_mock: bool = Field(default=False)
+
     # Schema retry behaviour
     agent_schema_retry_enabled: bool = Field(default=True)
 

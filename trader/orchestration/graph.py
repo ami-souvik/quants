@@ -35,6 +35,7 @@ from trader.agents.fundamentals import FundamentalsAgent
 from trader.agents.models import TokenUsage, pm_hold_fallback
 from trader.agents.news_sentiment import NewsSentimentAgent
 from trader.agents.portfolio_manager import PortfolioManagerAgent
+from trader.agents.scorecard import ScorecardAgent
 from trader.agents.technical import TechnicalAgent
 from trader.ingestion.news import get_news_window_tag
 from trader.ledger.circuit_breaker import enforce_decision
@@ -54,13 +55,14 @@ _TTL_SECONDS = 30 * 24 * 3600
 
 @lru_cache(maxsize=1)
 def _agents() -> tuple:
-    """Lazy-init all 5 agents once; reused across all ticker runs."""
+    """Lazy-init all agents once; reused across all ticker runs."""
     return (
         NewsSentimentAgent(),
         TechnicalAgent(),
         FundamentalsAgent(),
         BullBearAgent(),
         PortfolioManagerAgent(),
+        ScorecardAgent(),
     )
 
 
@@ -228,6 +230,35 @@ def bull_bear_node(state: dict) -> dict:
     }
 
 
+def scorecard_node(state: dict) -> dict:
+    ticker = state["ticker"]
+    *_, scorecard_agent = _agents()
+    t0 = time.time()
+    output, usage, valid = scorecard_agent.run(
+        ticker=ticker,
+        name=state.get("company_name", ticker),
+        sector=state.get("sector", ""),
+        news_output=state.get("news_output") or {},
+        technical_output=state.get("technical_output") or {},
+        fundamentals_output=state.get("fundamentals_output") or {},
+        bull_bear_output=state.get("bull_bear_output") or {},
+    )
+    elapsed = int((time.time() - t0) * 1000)
+
+    tokens_used = dict(state.get("tokens_used", {}))
+    tokens_used["scorecard"] = usage.model_dump()
+    errors = list(state.get("errors", []))
+    if not valid:
+        errors.append(f"{ticker}:scorecard schema invalid")
+
+    return {
+        "scorecard_output": output.model_dump(),
+        "tokens_used": tokens_used,
+        "errors": errors,
+        "processing_time_ms": state.get("processing_time_ms", 0) + elapsed,
+    }
+
+
 def _build_pm_node(ledger: "PaperTradingLedger", daily_cost_ref: list[float]):
     """
     Closure that captures the ledger so the PM node can check circuit breakers.
@@ -265,6 +296,7 @@ def _build_pm_node(ledger: "PaperTradingLedger", daily_cost_ref: list[float]):
             nav=snapshot.get("nav_inr", 0.0),
             max_position_value=max_pos_value,
             is_restricted=state.get("is_restricted", False),
+            lessons_context=state.get("lessons_context", ""),
         )
 
         # Enforce circuit breakers on the LLM's decision
@@ -293,6 +325,7 @@ def _build_pm_node(ledger: "PaperTradingLedger", daily_cost_ref: list[float]):
 
         return {
             "pm_output": pm_output.model_dump(),
+            "pm_samples": list(getattr(pm_agent, "last_sample_decisions", [])),
             "tokens_used": tokens_used,
             "errors": errors,
             "processing_time_ms": state.get("processing_time_ms", 0) + elapsed,
@@ -328,7 +361,9 @@ def _build_ledger_execute_node(ledger: "PaperTradingLedger"):
         mdata = state.get("market_data", {})
         close_price = mdata.get("close_price", 0.0)
 
-        if decision not in ("BUY", "EXIT") or close_price <= 0:
+        # BUYs are never filled at same-day close — they are validated by
+        # autopilot/gate.py and queued for the next session's open.
+        if decision != "EXIT" or close_price <= 0:
             return {"simulated_fill": None}
 
         fill = ledger.simulate_fill(
@@ -480,6 +515,7 @@ def build_ticker_graph(
     graph.add_node("technical", technical_node)
     graph.add_node("fundamentals", fundamentals_node)
     graph.add_node("bull_bear", bull_bear_node)
+    graph.add_node("scorecard", scorecard_node)
     graph.add_node("portfolio_manager", pm_node)
     graph.add_node("cost_guard", cost_guard_node)
     graph.add_node("ledger_execute", ledger_node)
@@ -501,7 +537,8 @@ def build_ticker_graph(
     graph.add_edge("news_sentiment", "technical")
     graph.add_edge("technical", "fundamentals")
     graph.add_edge("fundamentals", "bull_bear")
-    graph.add_edge("bull_bear", "portfolio_manager")
+    graph.add_edge("bull_bear", "scorecard")
+    graph.add_edge("scorecard", "portfolio_manager")
     graph.add_edge("portfolio_manager", "cost_guard")
     graph.add_edge("cost_guard", "ledger_execute")
     graph.add_edge("ledger_execute", "persist_postgres")
