@@ -87,6 +87,7 @@ def evaluate_autopilot_gate(
     circuit_breaker_buy_blocked: bool,
     circuit_breaker_reason: str = "",
     is_restricted: bool = False,
+    restriction_status: str = "CLEAR",
     avg_traded_value_cr: float = 0.0,
     event_check: EventCheckResult | None = None,
     data_is_fresh: bool = True,
@@ -120,10 +121,13 @@ def evaluate_autopilot_gate(
         detail="No buy-blocking breaker active" if g2_ok else (circuit_breaker_reason or "Breaker active"),
     ))
 
-    # G3: Not ASM/GSM/T2T and liquidity >= min_avg_traded_value_cr
-    g3_ok = (not is_restricted) and (avg_traded_value_cr >= eff.min_avg_traded_value_cr)
-    if is_restricted:
+    # G3: Not ASM/GSM/T2T (UNKNOWN fails closed) and liquidity >= min_avg_traded_value_cr
+    eff_restricted = is_restricted or (restriction_status in ("RESTRICTED", "UNKNOWN"))
+    g3_ok = (not eff_restricted) and (avg_traded_value_cr >= eff.min_avg_traded_value_cr)
+    if is_restricted or restriction_status == "RESTRICTED":
         g3_detail = "Stock on ASM/GSM/T2T list"
+    elif restriction_status == "UNKNOWN":
+        g3_detail = "ASM/GSM list unreachable (fail closed)"
     elif avg_traded_value_cr < eff.min_avg_traded_value_cr:
         g3_detail = f"20D avg traded value ₹{avg_traded_value_cr:.1f} Cr < ₹{eff.min_avg_traded_value_cr:.1f} Cr"
     else:

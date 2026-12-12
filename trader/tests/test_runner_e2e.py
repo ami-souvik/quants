@@ -92,6 +92,7 @@ def test_run_daily_executes_all_6_steps(monkeypatch):
         patch("trader.orchestration.runner.postgres.get_profile", return_value=None),
         patch("trader.orchestration.runner.postgres.get_rule_overrides", return_value={}),
         patch("trader.orchestration.runner.postgres.get_lessons", return_value=[]),
+        patch("trader.orchestration.runner.postgres.get_nav_history", return_value=[]),
         patch("trader.orchestration.runner.postgres.get_nav", return_value={"cash_inr": 900_000.0, "nav_inr": 910_000.0, "peak_nav_inr": 910_000.0}),
         patch("trader.orchestration.runner.postgres.get_open_positions", return_value=[open_pos_item]),
         patch("trader.orchestration.runner.postgres.get_pending_orders", return_value=[queued_order]),
@@ -104,8 +105,10 @@ def test_run_daily_executes_all_6_steps(monkeypatch):
         patch("trader.orchestration.runner.fetch_news_for_ticker", return_value=[]),
         patch("trader.orchestration.runner.fetch_corporate_actions", return_value=[]),
         patch("trader.orchestration.runner.check_corporate_events", return_value=EventCheckResult(calendar_readable=True, has_upcoming_event=False)),
+        patch("trader.orchestration.runner.check_restriction_status", return_value="CLEAR"),
         patch("trader.orchestration.runner.build_ticker_graph", return_value=fake_graph),
-        patch("trader.orchestration.runner.send_batch", side_effect=lambda evs: sent_alerts.extend(evs) or len(evs)),
+        patch("trader.orchestration.steps.publish.send_batch", side_effect=lambda evs: sent_alerts.extend(evs) or len(evs)),
+        patch("trader.orchestration.steps.publish.send", side_effect=lambda ev: sent_alerts.append(ev) or True),
         patch("trader.orchestration.runner.send", side_effect=lambda ev: sent_alerts.append(ev) or True),
         patch("trader.storage.report.build_report", return_value={}),
         patch("trader.storage.report.persist_report"),
@@ -137,6 +140,18 @@ def test_run_daily_executes_all_6_steps(monkeypatch):
     # Step 6: FILL_BUY, STOP_HIT, and DIGEST_POST_CLOSE alerts sent
     kinds = {a.kind for a in sent_alerts}
     assert {"FILL_BUY", "STOP_HIT", "DIGEST_POST_CLOSE"} <= kinds
+
+
+def test_restriction_unknown_fails_closed(monkeypatch):
+    monkeypatch.setenv("IS_MOCK", "false")
+    from trader.config.settings import get_settings
+    get_settings.cache_clear()
+    from trader.ingestion import restrictions
+    restrictions._DAILY_CACHE.clear()
+    status = restrictions.check_restriction_status("TCS", "2026-06-02", fetch_fn=lambda: None)
+    assert status == "UNKNOWN"
+    restrictions._DAILY_CACHE.clear()
+    get_settings.cache_clear()
 
 
 def test_is_mock_mode_runs_without_network_or_llm(monkeypatch):

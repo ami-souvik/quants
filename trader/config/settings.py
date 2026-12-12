@@ -99,6 +99,7 @@ class Settings(BaseSettings):
     event_unknown_policy: Literal["block", "allow"] = Field(default="block")
     weekly_loss_brake: float = Field(default=0.03)
     min_avg_traded_value_cr: float = Field(default=5.0)
+    max_research_candidates: int = Field(default=8)
     stop_method: Literal["swing_low_or_atr", "atr_only", "swing_low_only"] = Field(
         default="swing_low_or_atr"
     )
