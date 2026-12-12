@@ -32,6 +32,7 @@ from trader.ledger.cost_model import (
     calculate_trade_cost,
     slippage_amount,
 )
+from trader.wallet import PaperWallet, Wallet
 
 logger = logging.getLogger(__name__)
 IST = ZoneInfo("Asia/Kolkata")
@@ -138,14 +139,26 @@ class PaperTradingLedger:
         peak_nav_inr: float,
         initial_capital_inr: float,
         trade_date: str,
+        wallet: Wallet | None = None,
     ) -> None:
         self._settings = get_settings()
-        self.cash_inr = cash_inr
+        self.wallet: Wallet = wallet if wallet is not None else PaperWallet(cash_inr)
         self.positions: dict[str, Position] = positions  # ticker → Position
         self.peak_nav_inr = peak_nav_inr
         self.initial_capital = initial_capital_inr
         self.trade_date = trade_date
         self.fills: list[SimulatedFill] = []
+
+    @property
+    def cash_inr(self) -> float:
+        return self.wallet.balance()
+
+    @cash_inr.setter
+    def cash_inr(self, value: float) -> None:
+        if isinstance(self.wallet, PaperWallet):
+            self.wallet.set_balance(value)
+        else:
+            self.wallet = PaperWallet(value)
 
     # ── Factory ───────────────────────────────────────────────────────────────
 
@@ -434,7 +447,7 @@ class PaperTradingLedger:
                 self.fills.pop()  # remove the fill we just added
                 return
 
-            if total_outlay > self.cash_inr + 1:  # 1 INR tolerance for rounding
+            if not self.wallet.can_afford(total_outlay):
                 logger.warning(
                     "[ledger] Insufficient cash for %s BUY (need ₹%.0f, have ₹%.0f)",
                     ticker, total_outlay, self.cash_inr,
@@ -467,8 +480,11 @@ class PaperTradingLedger:
                     status="OPEN",
                 )
 
-            self.cash_inr -= total_outlay
-            self.cash_inr = round(self.cash_inr, 2)
+            self.wallet.debit(
+                total_outlay,
+                reference=f"BUY:{ticker}",
+                metadata={"trade_id": fill.trade_id, "qty": fill.qty, "fill_price": fill.fill_price},
+            )
 
         elif fill.side == "SELL":
             pos = self.positions.get(ticker)
@@ -476,8 +492,11 @@ class PaperTradingLedger:
                 return
 
             proceeds = fill.trade_value_inr - fill.total_cost_inr
-            self.cash_inr += proceeds
-            self.cash_inr = round(self.cash_inr, 2)
+            self.wallet.credit(
+                proceeds,
+                reference=f"SELL:{ticker}",
+                metadata={"trade_id": fill.trade_id, "qty": fill.qty, "fill_price": fill.fill_price},
+            )
 
             # Close the position
             pos.qty = 0

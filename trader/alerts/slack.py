@@ -133,6 +133,7 @@ def send(
     event: AlertEvent,
     *,
     post_fn: Callable[[str, dict[str, Any]], None] | None = None,
+    is_holiday_fn: Callable[[str], bool] = is_nse_holiday,
     persist: bool = True,
 ) -> bool:
     """
@@ -140,7 +141,7 @@ def send(
     Never raises — logs and records error on the alerts table.
     """
     settings = get_settings()
-    if not settings.is_mock and is_nse_holiday(event.run_date) and event.kind not in _HOLIDAY_ALLOWED_KINDS:
+    if is_holiday_fn(event.run_date) and event.kind not in _HOLIDAY_ALLOWED_KINDS:
         logger.info("[alerts] Skipping %s on NSE holiday %s", event.kind, event.run_date)
         return False
 
@@ -188,6 +189,7 @@ def send_batch(
     events: list[AlertEvent],
     *,
     post_fn: Callable[[str, dict[str, Any]], None] | None = None,
+    is_holiday_fn: Callable[[str], bool] = is_nse_holiday,
     persist: bool = True,
 ) -> int:
     """
@@ -195,9 +197,9 @@ def send_batch(
     and 1 roll-up alert for the remaining events. Returns count delivered.
     """
     if len(events) <= 8:
-        return sum(1 for ev in events if send(ev, post_fn=post_fn, persist=persist))
+        return sum(1 for ev in events if send(ev, post_fn=post_fn, is_holiday_fn=is_holiday_fn, persist=persist))
 
-    sent = sum(1 for ev in events[:5] if send(ev, post_fn=post_fn, persist=persist))
+    sent = sum(1 for ev in events[:5] if send(ev, post_fn=post_fn, is_holiday_fn=is_holiday_fn, persist=persist))
     rest = events[5:]
     rollup = AlertEvent(
         kind="ROLLUP_ALERTS",
@@ -208,7 +210,7 @@ def send_batch(
             + ", ".join(f"{e.kind}({e.symbol or 'PORTFOLIO'})" for e in rest[:10]),
         },
     )
-    if send(rollup, post_fn=post_fn, persist=persist):
+    if send(rollup, post_fn=post_fn, is_holiday_fn=is_holiday_fn, persist=persist):
         sent += 1
     return sent
 

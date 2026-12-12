@@ -114,12 +114,11 @@ class TestSlackAlerts:
             assert send(failed, post_fn=lambda u, p: sent.append(p)) is True
         assert len(sent) == 1
 
-        # When IS_MOCK=true, holiday check is ignored and digest sends
-        monkeypatch.setenv("IS_MOCK", "true")
-        get_settings.cache_clear()
+        # When MockRuntime.is_holiday is used, holiday check is ignored and digest sends
+        from trader.mock import MockRuntime
         with patch("trader.alerts.slack.postgres.insert_alert", return_value=True), \
              patch("trader.alerts.slack.postgres.update_alert_delivery"):
-            assert send(digest, post_fn=lambda u, p: sent.append(p)) is True
+            assert send(digest, post_fn=lambda u, p: sent.append(p), is_holiday_fn=MockRuntime().is_holiday) is True
         assert len(sent) == 2
         get_settings.cache_clear()
 
