@@ -19,7 +19,6 @@ from trader.api.schemas import (
     DecisionsResponse,
     SimulatedFillResponse,
 )
-from trader.config.tickers import UNIVERSE
 from trader.storage import postgres
 
 logger = logging.getLogger(__name__)

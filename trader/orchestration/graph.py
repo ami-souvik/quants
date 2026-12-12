@@ -9,11 +9,10 @@ Graph flow (per ticker):
     → technical
     → fundamentals
     → bull_bear
-    → portfolio_manager   (with circuit-breaker enforcement)
+    → portfolio_manager   (read-only snapshot; circuit-breaker enforcement)
+    → scorecard           (6-dimension 1-5 research scorecard)
     → cost_guard          (alert if daily LLM budget exceeded)
-    → ledger_execute      (simulate fill, update positions)
-    → persist_dynamo      (write decisions + trades to DynamoDB)
-    → archive_s3          (save prompt/output blobs)
+    → persist_postgres    (write research agent decisions to Postgres)
   END
 
 Agents are module-level singletons (instantiated once, reused for all 15 tickers).
@@ -349,49 +348,6 @@ def cost_guard_node(state: dict) -> dict:
     return {}
 
 
-def _build_ledger_execute_node(ledger: "PaperTradingLedger"):
-    def ledger_execute_node(state: dict) -> dict:
-        ticker = state["ticker"]
-        pm = state.get("pm_output")
-        if not pm:
-            logger.info("[%s] No PM output — skipping fill", ticker)
-            return {"simulated_fill": None}
-
-        decision = pm.get("decision", "HOLD")
-        mdata = state.get("market_data", {})
-        close_price = mdata.get("close_price", 0.0)
-
-        # BUYs are never filled at same-day close — they are validated by
-        # autopilot/gate.py and queued for the next session's open.
-        if decision != "EXIT" or close_price <= 0:
-            return {"simulated_fill": None}
-
-        fill = ledger.simulate_fill(
-            ticker=ticker,
-            decision=decision,
-            quantity_shares=pm.get("quantity_shares", 0),
-            close_price=close_price,
-            stop_loss_price=pm.get("stop_loss_price", 0.0),
-            target_price=pm.get("target_price", 0.0),
-            kill_conditions=pm.get("kill_conditions", []),
-            horizon_days=pm.get("horizon_days", 3),
-        )
-
-        if fill:
-            ledger.update_positions(
-                fill=fill,
-                stop_loss_price=pm.get("stop_loss_price", 0.0),
-                target_price=pm.get("target_price", 0.0),
-                kill_conditions=pm.get("kill_conditions", []),
-                horizon_days=pm.get("horizon_days", 3),
-            )
-            return {"simulated_fill": fill.as_dict()}
-
-        return {"simulated_fill": None}
-
-    return ledger_execute_node
-
-
 def _build_persist_postgres_node(date_str: str):
     def persist_postgres_node(state: dict) -> dict:
         from trader.config.settings import get_settings
@@ -448,28 +404,6 @@ def _build_persist_postgres_node(date_str: str):
             except Exception as e:
                 logger.error("[%s] PostgreSQL put_decision failed for %s: %s", ticker, agent_name, e)
 
-        # Write TRADE item if there was a fill
-        fill = state.get("simulated_fill")
-        if fill:
-            import uuid
-            trade_item = {
-                "trade_id": fill.get("trade_id", str(uuid.uuid4())),
-                "date": date_str,
-                "ticker": ticker,
-                "side": fill.get("side", ""),
-                "qty": fill.get("qty", 0),
-                "price": fill.get("fill_price", 0.0),
-                "trade_value_inr": fill.get("trade_value_inr", 0.0),
-                "cost_inr": fill.get("total_cost_inr", 0.0),
-                "cost_bps": fill.get("cost_bps", 0.0),
-                "slippage_bps": 3.0,
-                "charges_breakdown": fill.get("charges_breakdown", {}),
-            }
-            try:
-                postgres.put_trade(trade_item)
-            except Exception as e:
-                logger.error("[%s] PostgreSQL put_trade failed: %s", ticker, e)
-
         return {}
 
     return persist_postgres_node
@@ -504,7 +438,6 @@ def build_ticker_graph(
         Compiled LangGraph StateGraph ready for .invoke(ticker_state_dict).
     """
     pm_node = _build_pm_node(ledger, daily_cost_ref)
-    ledger_node = _build_ledger_execute_node(ledger)
     persist_node = _build_persist_postgres_node(date_str)
 
     graph = StateGraph(TickerState)
@@ -518,7 +451,6 @@ def build_ticker_graph(
     graph.add_node("scorecard", scorecard_node)
     graph.add_node("portfolio_manager", pm_node)
     graph.add_node("cost_guard", cost_guard_node)
-    graph.add_node("ledger_execute", ledger_node)
     graph.add_node("persist_postgres", persist_node)
 
     graph.add_edge(START, "check_restrictions")
@@ -540,8 +472,7 @@ def build_ticker_graph(
     graph.add_edge("bull_bear", "scorecard")
     graph.add_edge("scorecard", "portfolio_manager")
     graph.add_edge("portfolio_manager", "cost_guard")
-    graph.add_edge("cost_guard", "ledger_execute")
-    graph.add_edge("ledger_execute", "persist_postgres")
+    graph.add_edge("cost_guard", "persist_postgres")
     graph.add_edge("persist_postgres", END)
 
     return graph.compile()

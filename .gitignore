@@ -72,6 +72,7 @@ logs/*.log.*
 
 # Data (never commit raw market data)
 *.csv
+!trader/config/nse500.csv
 *.parquet
 data/
 

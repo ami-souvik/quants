@@ -21,7 +21,7 @@ from decimal import Decimal
 from zoneinfo import ZoneInfo
 
 from trader.config.settings import get_settings
-from trader.config.tickers import get_ticker
+from trader.discovery.universe import get_ticker_meta
 from trader.ledger.circuit_breaker import (
     CircuitBreakerStatus,
     check_circuit_breakers,
@@ -177,10 +177,7 @@ class PaperTradingLedger:
             ticker = item.get("ticker") or item.get("PK", "").removeprefix("TICKER#")
             if not ticker:
                 continue
-            try:
-                sector = get_ticker(ticker).sector
-            except ValueError:
-                sector = item.get("sector", "Unknown")
+            sector = item.get("sector") or get_ticker_meta(ticker).sector
             positions[ticker] = Position(
                 ticker=ticker,
                 sector=sector,
@@ -341,8 +338,8 @@ class PaperTradingLedger:
         trade_date_override: str | None = None,
     ) -> SimulatedFill | None:
         """
-        Simulate a trade fill at the provided execution price (open for BUY,
-        stop/target/close for EXIT) ± 3 bps slippage.
+        Low-level fill primitive. Pipeline code must use `fill_pending_order`
+        or `execute_exit`. Never pass a same-day close as a BUY price.
 
         Returns a SimulatedFill for BUY or EXIT decisions; None for HOLD/SKIP.
         """
@@ -453,13 +450,7 @@ class PaperTradingLedger:
                 existing.qty = total_qty
                 existing.avg_price = round(new_avg, 2)
             else:
-                if sector_override:
-                    sector = sector_override
-                else:
-                    try:
-                        sector = get_ticker(ticker).sector
-                    except ValueError:
-                        sector = "Unknown"
+                sector = sector_override or get_ticker_meta(ticker).sector
                 self.positions[ticker] = Position(
                     ticker=ticker,
                     sector=sector,
@@ -572,10 +563,7 @@ class PaperTradingLedger:
         daily_llm_cost_usd: float,
     ) -> CircuitBreakerStatus:
         """Evaluate circuit breakers for the given ticker against the current portfolio."""
-        try:
-            ticker_sector = get_ticker(ticker).sector
-        except ValueError:
-            ticker_sector = "Unknown"
+        ticker_sector = get_ticker_meta(ticker).sector
 
         nav = self._nav_inr()
         drawdown = self._drawdown_pct(nav)

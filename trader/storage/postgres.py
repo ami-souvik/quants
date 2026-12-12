@@ -850,18 +850,22 @@ def update_pending_order_status(
     expiry_reason: str | None = None,
     filled_date: str | None = None,
     filled_price: float | None = None,
-) -> None:
+) -> dict | None:
+    """Guarded order transition: only updates rows currently in QUEUED state."""
     if get_settings().dry_run:
-        return
+        return {"id": order_id, "status": status}
     sql = """
     UPDATE pending_orders
     SET status = %s, expiry_reason = %s, filled_date = %s, filled_price = %s, updated_at = NOW()
-    WHERE id = %s;
+    WHERE id = %s AND status = 'QUEUED'
+    RETURNING *;
     """
     with _get_connection() as conn:
         with conn.cursor() as cur:
             cur.execute(sql, (status, expiry_reason, filled_date, filled_price, order_id))
+            row = cur.fetchone()
         conn.commit()
+    return _serialize_for_json(row) if row else None
 
 
 def insert_alert(
