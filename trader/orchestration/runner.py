@@ -451,7 +451,7 @@ def run_daily(trade_date_str: str | None = None) -> DailyRunState:
     logger.info("=== Post-close run starting for %s ===", trade_date_str)
     trade_date = date.fromisoformat(trade_date_str)
 
-    if is_nse_holiday(trade_date_str):
+    if not settings.is_mock and is_nse_holiday(trade_date_str):
         logger.info("NSE holiday (%s) — skipping post-close run.", trade_date_str)
         return DailyRunState(
             run_date=trade_date_str,

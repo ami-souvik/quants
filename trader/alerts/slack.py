@@ -118,7 +118,8 @@ def _post_with_retries(webhook_url: str, payload: dict[str, Any]) -> None:
         try:
             with httpx.Client(timeout=5.0) as client:
                 resp = client.post(webhook_url, json=payload)
-                resp.raise_for_status()
+                if resp.status_code >= 400:
+                    raise RuntimeError(f"Slack HTTP {resp.status_code}: {resp.text[:200]}")
             return
         except Exception as exc:
             last_exc = exc
@@ -139,7 +140,7 @@ def send(
     Never raises — logs and records error on the alerts table.
     """
     settings = get_settings()
-    if is_nse_holiday(event.run_date) and event.kind not in _HOLIDAY_ALLOWED_KINDS:
+    if not settings.is_mock and is_nse_holiday(event.run_date) and event.kind not in _HOLIDAY_ALLOWED_KINDS:
         logger.info("[alerts] Skipping %s on NSE holiday %s", event.kind, event.run_date)
         return False
 

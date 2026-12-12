@@ -98,6 +98,7 @@ class TestSlackAlerts:
         get_settings.cache_clear()
 
     def test_holiday_blocks_digest_but_allows_run_failed(self, monkeypatch):
+        monkeypatch.setenv("IS_MOCK", "false")
         monkeypatch.setenv("SLACK_ALERTS_ENABLED", "true")
         monkeypatch.setenv("SLACK_WEBHOOK_URL", "https://hooks.slack.com/services/T00/B00/XXX")
         from trader.config.settings import get_settings
@@ -112,6 +113,14 @@ class TestSlackAlerts:
             assert send(digest, post_fn=lambda u, p: sent.append(p)) is False
             assert send(failed, post_fn=lambda u, p: sent.append(p)) is True
         assert len(sent) == 1
+
+        # When IS_MOCK=true, holiday check is ignored and digest sends
+        monkeypatch.setenv("IS_MOCK", "true")
+        get_settings.cache_clear()
+        with patch("trader.alerts.slack.postgres.insert_alert", return_value=True), \
+             patch("trader.alerts.slack.postgres.update_alert_delivery"):
+            assert send(digest, post_fn=lambda u, p: sent.append(p)) is True
+        assert len(sent) == 2
         get_settings.cache_clear()
 
 

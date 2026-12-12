@@ -30,7 +30,10 @@ def _sample_ohlcv_df(base_price: float = 1000.0, days: int = 25, last_low: float
     return pd.DataFrame(rows)
 
 
-def test_run_daily_executes_all_6_steps():
+def test_run_daily_executes_all_6_steps(monkeypatch):
+    monkeypatch.setenv("IS_MOCK", "false")
+    from trader.config.settings import get_settings
+    get_settings.cache_clear()
     queued_order = {
         "id": 1,
         "created_date": "2026-06-01",
