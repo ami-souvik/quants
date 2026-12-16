@@ -32,8 +32,9 @@ def main() -> int:
         logger.critical("PAPER_TRADING_MODE must be true. Aborting.")
         return 1
 
-    runtime = get_runtime(get_settings())
-    run_date = os.environ.get("TRADE_DATE") or datetime.now(IST).date().isoformat()
+    settings = get_settings()
+    runtime = get_runtime(settings)
+    run_date = os.environ.get("TRADE_DATE") or settings.trade_date or datetime.now(IST).date().isoformat()
     if runtime.is_holiday(run_date):
         logger.info("NSE holiday (%s) — skipping pre-market digest.", run_date)
         return 0

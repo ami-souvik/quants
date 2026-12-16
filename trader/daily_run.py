@@ -71,9 +71,10 @@ def main() -> int:
         os.environ["DRY_RUN"] = "true"
 
     # Import after gate check so no broker module has a chance to initialise
+    from trader.config.settings import get_settings
     from trader.orchestration.runner import run_daily
 
-    trade_date = os.environ.get("TRADE_DATE")  # allow override for backfill runs
+    trade_date = os.environ.get("TRADE_DATE") or get_settings().trade_date or None  # allow override for backfill runs
     if trade_date:
         logger.info("TRADE_DATE override: %s", trade_date)
     else:
