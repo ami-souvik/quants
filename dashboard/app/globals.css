@@ -26,3 +26,15 @@
   font-size: 12px !important;
   font-family: "Inter", sans-serif !important;
 }
+
+/* Hide root viewport scrollbar while keeping scrolling functional */
+html,
+body {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+html::-webkit-scrollbar,
+body::-webkit-scrollbar {
+  display: none;
+}
