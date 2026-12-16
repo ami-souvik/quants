@@ -135,8 +135,9 @@ class PortfolioManagerAgent(BaseAgent):
         # ── Step 3: Escalate to Sonnet if confidence is low ───────────────────
         if avg_confidence < _ESCALATION_CONFIDENCE_THRESHOLD:
             logger.info(
-                "[portfolio_manager] Low confidence (%.2f) — escalating to claude-sonnet-4-6",
+                "[portfolio_manager] Low confidence (%.2f) — escalating to %s",
                 avg_confidence,
+                self.settings.agent_model_portfolio_manager_escalation
             )
             # Cost guard: only escalate if daily LLM budget not exhausted
             def call_sonnet():

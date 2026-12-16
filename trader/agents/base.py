@@ -172,9 +172,9 @@ class BaseAgent:
         """
         Call Anthropic API with prompt caching on the system prompt.
 
-        When response_model is provided, uses tool_choice to force structured
-        output matching the Pydantic model's JSON schema. This eliminates
-        schema validation failures by constraining the model's output format.
+        When response_model is provided, uses native Anthropic Structured Outputs
+        via `output_config={"format": {"type": "json_schema", ...}}` (compatible with
+        all Claude models including 5.x, which reject forced `tool_choice` types).
 
         Returns (raw_text_response, TokenUsage).
         """
@@ -188,8 +188,7 @@ class BaseAgent:
 
         create_kwargs: dict[str, Any] = dict(
             model=effective_model,
-            max_tokens=1024,
-            temperature=temperature,
+            max_tokens=2048,
             system=[
                 {
                     "type": "text",
@@ -199,34 +198,36 @@ class BaseAgent:
             ],
             messages=[{"role": "user", "content": user_message}],
         )
+        # Claude 5.x models reject `temperature` ("deprecated for this model")
+        if not any(tag in effective_model for tag in ("-5-", "-5@", "claude-sonnet-5", "claude-opus-5", "claude-haiku-5", "claude-fable-5")):
+            create_kwargs["temperature"] = temperature
 
         if response_model is not None:
-            schema = response_model.model_json_schema()
-            # Remove 'title' from the top-level schema; Anthropic doesn't need it
-            schema.pop("title", None)
-            create_kwargs["tools"] = [
-                {
-                    "name": "structured_output",
-                    "description": "Return the structured analysis result.",
-                    "input_schema": schema,
+            create_kwargs["output_config"] = {
+                "format": {
+                    "type": "json_schema",
+                    "schema": anthropic.transform_schema(response_model),
                 }
-            ]
-            create_kwargs["tool_choice"] = {"type": "tool", "name": "structured_output"}
+            }
 
         response = client.messages.create(**create_kwargs)
         elapsed_ms = int((time.monotonic() - start) * 1000)
 
-        # Extract text: prefer tool_use block when structured output was requested
-        if response_model is not None:
-            tool_block = next(
-                (b for b in response.content if b.type == "tool_use"), None
-            )
-            if tool_block is not None:
-                text = json.dumps(tool_block.input)
-            else:
-                text = response.content[0].text
+        # Extract JSON text (skip any leading thinking block)
+        tool_block = next(
+            (b for b in response.content if getattr(b, "type", None) == "tool_use"), None
+        )
+        text_block = next(
+            (b for b in response.content if getattr(b, "type", None) == "text"), None
+        )
+        if tool_block is not None:
+            text = json.dumps(tool_block.input)
+        elif text_block is not None:
+            text = text_block.text
+        elif response.content:
+            text = getattr(response.content[0], "text", "")
         else:
-            text = response.content[0].text
+            text = ""
 
         usage = response.usage
         input_tokens = usage.input_tokens
