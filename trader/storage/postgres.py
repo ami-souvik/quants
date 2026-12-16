@@ -38,7 +38,8 @@ def _get_connection():
     db_url = settings.database_url
     if not db_url:
         raise ValueError("DATABASE_URL is not configured in settings or environment.")
-    return psycopg.connect(db_url, row_factory=dict_row)
+    # Disable server-side prepared statements for Supabase/PgBouncer transaction poolers
+    return psycopg.connect(db_url, row_factory=dict_row, prepare_threshold=None)
 
 
 def _serialize_for_json(obj: Any) -> Any:
@@ -1053,3 +1054,166 @@ def get_wallet_transactions(limit: int = 50, instance_id: str | None = None) -> 
         with conn.cursor() as cur:
             cur.execute(sql, (inst, limit))
             return [_serialize_for_json(r) for r in cur.fetchall()]
+
+
+# ─── Bhavcopy Market Bars ─────────────────────────────────────────────────────
+
+def upsert_bhavcopy_bars(
+    trade_date_str: str,
+    rows: list[dict],
+    *,
+    file_sha256: str = "",
+    universe_count: int = 0,
+    source: str = "nse_bhavcopy",
+    chunk_size: int = 250,
+) -> int:
+    """Persist NSE Bhavcopy EOD bars keyed by (trade_date, symbol, series)."""
+    if get_settings().dry_run or not rows:
+        return 0
+    row_placeholder = "(%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
+    sql_prefix = """
+    INSERT INTO bhavcopy_bars (
+        trade_date, symbol, series, isin, prev_close, open, high, low, close,
+        last_price, avg_price, volume, turnover_lacs, deliv_qty, deliv_pct, file_sha256
+    ) VALUES
+    """
+    sql_suffix = """
+    ON CONFLICT (trade_date, symbol, series) DO UPDATE SET
+        isin = EXCLUDED.isin,
+        prev_close = EXCLUDED.prev_close,
+        open = EXCLUDED.open,
+        high = EXCLUDED.high,
+        low = EXCLUDED.low,
+        close = EXCLUDED.close,
+        last_price = EXCLUDED.last_price,
+        avg_price = EXCLUDED.avg_price,
+        volume = EXCLUDED.volume,
+        turnover_lacs = EXCLUDED.turnover_lacs,
+        deliv_qty = EXCLUDED.deliv_qty,
+        deliv_pct = EXCLUDED.deliv_pct,
+        file_sha256 = EXCLUDED.file_sha256,
+        ingested_at = NOW();
+    """
+    log_sql = """
+    INSERT INTO bhavcopy_ingest_log (
+        trade_date, file_sha256, row_count, universe_count, source
+    ) VALUES (%s, %s, %s, %s, %s)
+    ON CONFLICT (trade_date) DO UPDATE SET
+        file_sha256 = EXCLUDED.file_sha256,
+        row_count = EXCLUDED.row_count,
+        universe_count = EXCLUDED.universe_count,
+        source = EXCLUDED.source,
+        ingested_at = NOW();
+    """
+    params = [
+        (
+            r.get("trade_date", trade_date_str),
+            str(r["symbol"]).upper(),
+            str(r.get("series", "EQ")).upper(),
+            str(r.get("isin", "")).upper(),
+            r.get("prev_close"),
+            float(r["open"]),
+            float(r["high"]),
+            float(r["low"]),
+            float(r["close"]),
+            r.get("last_price"),
+            r.get("avg_price"),
+            int(r.get("volume", 0)),
+            r.get("turnover_lacs"),
+            r.get("deliv_qty"),
+            r.get("deliv_pct"),
+            file_sha256,
+        )
+        for r in rows
+    ]
+    with _get_connection() as conn:
+        with conn.cursor() as cur:
+            for start in range(0, len(params), chunk_size):
+                chunk = params[start : start + chunk_size]
+                placeholders = ", ".join([row_placeholder] * len(chunk))
+                flat = [val for tup in chunk for val in tup]
+                cur.execute(f"{sql_prefix} {placeholders} {sql_suffix}", flat, prepare=False)
+            cur.execute(log_sql, (trade_date_str, file_sha256, len(params), universe_count, source), prepare=False)
+        conn.commit()
+    return len(params)
+
+
+def get_bhavcopy_distinct_dates(up_to_date: str, limit: int = 300) -> list[str]:
+    """Return up to `limit` distinct trading dates present in bhavcopy_bars <= `up_to_date`, chronological."""
+    sql = """
+    SELECT DISTINCT trade_date::text AS td
+    FROM bhavcopy_bars
+    WHERE trade_date <= %s::date
+    ORDER BY td DESC
+    LIMIT %s;
+    """
+    with _get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(sql, (up_to_date, limit))
+            dates = [str(r["td"])[:10] for r in cur.fetchall()]
+    dates.reverse()
+    return dates
+
+
+def get_bhavcopy_ingest_info(trade_date_str: str) -> dict | None:
+    """Return bhavcopy_ingest_log row for `trade_date_str` if ingested."""
+    sql = "SELECT * FROM bhavcopy_ingest_log WHERE trade_date = %s::date LIMIT 1;"
+    with _get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(sql, (trade_date_str,))
+            row = cur.fetchone()
+    return _serialize_for_json(row) if row else None
+
+
+def get_bhavcopy_bars_for_dates(
+    dates: list[str],
+    symbols: list[str] | None = None,
+) -> list[dict]:
+    """Load EQ/BE Bhavcopy bars for the given list of trade_date strings."""
+    if not dates:
+        return []
+    if symbols:
+        sql = """
+        SELECT trade_date::text AS trade_date, symbol, series, isin,
+               prev_close, open, high, low, close, volume, deliv_qty, deliv_pct
+        FROM bhavcopy_bars
+        WHERE trade_date = ANY(%s::date[])
+          AND symbol = ANY(%s::text[])
+          AND series IN ('EQ', 'BE')
+        ORDER BY symbol ASC, trade_date ASC, (series = 'EQ') DESC;
+        """
+        args: tuple = (dates, [s.upper() for s in symbols])
+    else:
+        sql = """
+        SELECT trade_date::text AS trade_date, symbol, series, isin,
+               prev_close, open, high, low, close, volume, deliv_qty, deliv_pct
+        FROM bhavcopy_bars
+        WHERE trade_date = ANY(%s::date[])
+          AND series IN ('EQ', 'BE')
+        ORDER BY symbol ASC, trade_date ASC, (series = 'EQ') DESC;
+        """
+        args = (dates,)
+    with _get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(sql, args)
+            return [_serialize_for_json(r) for r in cur.fetchall()]
+
+
+def get_bhavcopy_symbol_bars(symbol: str, up_to_date: str, limit: int = 300) -> list[dict]:
+    """Load up to `limit` chronological EQ/BE Bhavcopy bars for `symbol` <= `up_to_date`."""
+    sql = """
+    SELECT trade_date::text AS trade_date, symbol, series, isin,
+           prev_close, open, high, low, close, volume, deliv_qty, deliv_pct
+    FROM bhavcopy_bars
+    WHERE symbol = %s
+      AND trade_date <= %s::date
+      AND series IN ('EQ', 'BE')
+    ORDER BY trade_date DESC, (series = 'EQ') DESC
+    LIMIT %s;
+    """
+    with _get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(sql, (symbol.upper(), up_to_date, limit))
+            rows = [_serialize_for_json(r) for r in cur.fetchall()]
+    rows.reverse()
+    return rows

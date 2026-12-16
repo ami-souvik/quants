@@ -41,11 +41,16 @@ def check_restriction_status(
     trade_date: str,
     *,
     fetch_fn=_fetch_nse_surveillance_set,
+    series: str = "",
 ) -> RestrictionStatus:
     """
     Return 'RESTRICTED', 'CLEAR', or 'UNKNOWN' for `symbol` on `trade_date`.
-    UNKNOWN fails closed for new entries (G3) without force-selling holdings.
+    - BE (Trade-to-Trade) series is always entry-restricted ('RESTRICTED').
+    - UNKNOWN fails closed for new entries (G3) without force-selling holdings.
     """
+    if series.strip().upper() == "BE":
+        return "RESTRICTED"
+
     sym = symbol.strip().upper()
     if trade_date not in _DAILY_CACHE:
         _DAILY_CACHE[trade_date] = fetch_fn()

@@ -45,6 +45,10 @@
 | `ENVIRONMENT` | `development` | Infra | No | `settings.py`, `supabase-data.ts` | `.env`, Actions, Vercel |
 | `LOG_LEVEL`, `LOG_FILE` | `INFO`, `logs/trader.log` | Infra | No | `settings.py`, `daily_run.py` | `.env` |
 | `TRADE_DATE` | today IST | Runtime | No | `daily_run.py`, `pre_market.py` | CLI / backfill |
+| `BHAVCOPY_ENABLED` | `true` | Discovery | No | `settings.py`, `runtime.py` | `.env`, Actions |
+| `BHAVCOPY_LOOKBACK_DAYS` | `300` | Discovery | No | `settings.py`, `runtime.py` | `.env`, Actions |
+| `BHAVCOPY_POLL_ATTEMPTS` | `1` | Discovery | No | `settings.py`, `runtime.py` | `.env`, Actions |
+| `BHAVCOPY_POLL_INTERVAL_SECONDS` | `0.0` | Discovery | No | `settings.py`, `runtime.py` | `.env`, Actions |
 
 ## Where in code
 - [settings.py](file:///Users/macbookair/Documents/projects/quants/trader/config/settings.py)

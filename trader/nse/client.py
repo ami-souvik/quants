@@ -7,8 +7,10 @@ Docs: docs/09-modules.md
 """
 from __future__ import annotations
 
+import hashlib
 import logging
 import time
+from datetime import date
 from typing import Any
 
 import httpx
@@ -17,6 +19,11 @@ logger = logging.getLogger(__name__)
 
 _NSE_BASE = "https://www.nseindia.com"
 _NSE_WARMUP_URL = f"{_NSE_BASE}/market-data/live-equity-market"
+_NSE_ARCHIVES_BASE = "https://nsearchives.nseindia.com"
+
+
+class BhavcopyBlockedError(RuntimeError):
+    """Raised when NSE Archives returns 403/anti-bot block for Bhavcopy CSV."""
 
 _DEFAULT_HEADERS = {
     "User-Agent": (
@@ -162,6 +169,54 @@ class NSEClient:
             cm = data.get("CM", [])
             return cm if isinstance(cm, list) else []
         return []
+
+    def fetch_bhavcopy_csv(
+        self,
+        trade_date: date,
+        *,
+        client: httpx.Client | None = None,
+    ) -> tuple[bytes, str] | None:
+        """
+        Download NSE full Bhavcopy CSV (`sec_bhavdata_full_{ddmmyyyy}.csv`) from nsearchives.
+        Returns `(raw_bytes, sha256_hex)` on HTTP 200, `None` on HTTP 404 (not published yet or holiday),
+        and raises `BhavcopyBlockedError` on HTTP 403.
+        """
+        date_str = trade_date.strftime("%d%m%Y")
+        url = f"{_NSE_ARCHIVES_BASE}/products/content/sec_bhavdata_full_{date_str}.csv"
+        owns_client = client is None
+        http = client or self._new_client()
+        last_exc: Exception | None = None
+
+        try:
+            if not self._warmed_up:
+                self._warmup(http)
+
+            for attempt in range(self.max_retries):
+                try:
+                    resp = http.get(url, headers={"Accept": "text/csv,text/plain,*/*"})
+                    if resp.status_code == 404:
+                        return None
+                    if resp.status_code == 403:
+                        if attempt < self.max_retries - 1:
+                            self._warmup(http)
+                            time.sleep(self.backoff_base * (2 ** attempt))
+                            continue
+                        raise BhavcopyBlockedError(f"HTTP 403 blocked on {url}")
+                    resp.raise_for_status()
+                    content = resp.content
+                    return content, hashlib.sha256(content).hexdigest()
+                except BhavcopyBlockedError:
+                    raise
+                except Exception as exc:
+                    last_exc = exc
+                    if attempt < self.max_retries - 1:
+                        time.sleep(self.backoff_base * (2 ** attempt))
+            if last_exc:
+                raise last_exc
+            return None
+        finally:
+            if owns_client:
+                http.close()
 
 
 def get_nse_client() -> NSEClient:

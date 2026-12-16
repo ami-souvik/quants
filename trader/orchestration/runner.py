@@ -22,6 +22,7 @@ from zoneinfo import ZoneInfo
 from trader.alerts.slack import AlertEvent, send
 from trader.config.settings import get_settings
 from trader.discovery.calendar import is_nse_holiday, prev_trading_day
+from trader.ingestion.bhavcopy import apply_split_events_to_ledger
 from trader.ingestion.market_data import (
     compute_technical_indicators,
     fetch_eod_ohlcv,
@@ -281,10 +282,12 @@ def _log_ticker_summary(ticker: str, state: dict, elapsed_ms: int, cumulative_co
 
 def _build_market_data(ticker: str, trade_date: date, runtime=None) -> dict:
     """
-    Fetch OHLCV, compute technical indicators, and assemble the market_data dict
-    that flows into the TickerState.
+    Fetch OHLCV, compute technical indicators (using split-adjusted history up to 300
+    trading days when Bhavcopy cache is loaded), and assemble market_data for TickerState.
     """
-    if runtime is not None:
+    if runtime is not None and hasattr(runtime, "fetch_adjusted_df"):
+        df = runtime.fetch_adjusted_df(ticker, trade_date.isoformat(), days=300)
+    elif runtime is not None:
         df = runtime.fetch_ohlcv_df(ticker, trade_date.isoformat(), days=30)
     else:
         df = fetch_eod_ohlcv(ticker, days=30)
@@ -296,12 +299,12 @@ def _build_market_data(ticker: str, trade_date: date, runtime=None) -> dict:
     last_row = df.iloc[-1]
     close_price = float(last_row["close"])
 
-    # Build last-5d OHLCV list for the technical agent & full 30d bars for levels/gate
+    # Build last-5d OHLCV list for the technical agent & trailing 90d bars for levels/gate
     last_5d = df.tail(5)[["date", "open", "high", "low", "close", "volume"]].copy()
     last_5d["date"] = last_5d["date"].astype(str)
     last_5d_list = last_5d.to_dict(orient="records")
 
-    bars_df = df[["date", "open", "high", "low", "close", "volume"]].copy()
+    bars_df = df.tail(90)[["date", "open", "high", "low", "close", "volume"]].copy()
     bars_df["date"] = bars_df["date"].astype(str)
     bars_list = bars_df.to_dict(orient="records")
 
@@ -443,6 +446,8 @@ def _df_to_bars(df) -> list[dict]:
 
 
 def _fetch_bars_for_date(symbol: str, target_date: str, days: int = 30, runtime=None) -> list[dict]:
+    if runtime is not None and hasattr(runtime, "fetch_execution_bars"):
+        return runtime.fetch_execution_bars(symbol, target_date, days=days)
     if runtime is not None:
         df = runtime.fetch_ohlcv_df(symbol, target_date, days=days)
     else:
@@ -541,17 +546,48 @@ def run_daily(trade_date_str: str | None = None) -> DailyRunState:
 
     _run_catchup_if_needed(trade_date_str, settings, runtime)
 
+    all_alerts: list[AlertEvent] = []
+    sync_res = None
+    if hasattr(runtime, "prepare_market_bars"):
+        sync_res = runtime.prepare_market_bars(
+            trade_date_str, extra_symbols=set(), db=postgres, settings=settings
+        )
+
+    # Ingest any Bhavcopy that exists even if calendar flags a holiday (Muhurat / special session)
+    effective_is_holiday = (lambda _d: False) if (sync_res is not None and sync_res.ready) else runtime.is_holiday
+
+    if sync_res is not None and sync_res.used_yfinance_fallback:
+        all_alerts.append(AlertEvent(
+            kind="DATA_STALE",
+            severity="URGENT",
+            run_date=trade_date_str,
+            payload={
+                "feed": "nse_bhavcopy",
+                "age": f"blocked on {trade_date_str}; yfinance fallback ({sync_res.universe_coverage}/{sync_res.universe_total})",
+            },
+        ))
+
+    if sync_res is not None and not sync_res.ready and not effective_is_holiday(trade_date_str):
+        alert = AlertEvent(
+            kind="DATA_STALE",
+            severity="URGENT",
+            run_date=trade_date_str,
+            payload={"feed": "nse_bhavcopy", "age": sync_res.stale_reason or f"missing {trade_date_str}"},
+        )
+        send(alert, is_holiday_fn=effective_is_holiday)
+        raise RuntimeError(f"DATA_STALE for {trade_date_str}: {sync_res.stale_reason}")
+
     # ── Step 0: Preflight ─────────────────────────────────────────────────────
     pre = run_preflight(
         trade_date=trade_date_str,
         db=postgres,
         load_ledger_fn=_load_ledger,
         fetch_ref_bars_fn=lambda d: _fetch_bars_for_date("RELIANCE", d, days=5, runtime=runtime),
-        is_holiday_fn=runtime.is_holiday,
+        is_holiday_fn=effective_is_holiday,
         settings=settings,
     )
     for alert in pre.alerts:
-        send(alert, is_holiday_fn=runtime.is_holiday)
+        send(alert, is_holiday_fn=effective_is_holiday)
     if not pre.should_run or pre.ledger is None or pre.rules is None:
         if pre.skip_reason == "STALE_DATA":
             raise RuntimeError(f"DATA_STALE for {trade_date_str}")
@@ -566,7 +602,15 @@ def run_daily(trade_date_str: str | None = None) -> DailyRunState:
 
     rules = pre.rules
     ledger = pre.ledger
-    all_alerts: list[AlertEvent] = []
+
+    # Apply ex-date split/bonus factors to open positions and queued orders before raw fills/exits
+    if hasattr(runtime, "get_split_events"):
+        apply_split_events_to_ledger(
+            trade_date=trade_date_str,
+            ledger=ledger,
+            queued_orders=pre.queued_orders,
+            split_events=runtime.get_split_events(),
+        )
 
     if hasattr(runtime, "preflight_llm"):
         runtime.preflight_llm(settings)
@@ -651,7 +695,8 @@ def run_daily(trade_date_str: str | None = None) -> DailyRunState:
         build_market_data_fn=lambda s: _build_market_data(s, trade_date, runtime=runtime),
         fetch_news_fn=lambda s, n: runtime.fetch_news(s, n, trade_date_str),
         fetch_corp_actions_fn=runtime.fetch_corporate_actions,
-        restriction_status_fn=lambda s: runtime.check_restriction(s, trade_date_str),
+        restriction_status_fn=lambda s: runtime.check_restriction(s, trade_date_str, include_series=True),
+        fetch_scan_bars_fn=(lambda: runtime.fetch_scan_bars(trade_date_str)) if hasattr(runtime, "fetch_scan_bars") else None,
     )
 
     for sym, st in research_res.ticker_states.items():
@@ -669,7 +714,7 @@ def run_daily(trade_date_str: str | None = None) -> DailyRunState:
         stopped_out_dates=exit_res.stopped_out_dates,
         db=postgres,
         event_check_fn=lambda s: runtime.check_events(s, trade_date_str, rules.event_window_days),
-        restriction_status_fn=lambda s: runtime.check_restriction(s, trade_date_str),
+        restriction_status_fn=lambda s: runtime.check_restriction(s, trade_date_str, include_series=True),
     )
 
     # Persist final NAV with decision/error counts
@@ -721,7 +766,7 @@ def run_daily(trade_date_str: str | None = None) -> DailyRunState:
         persist_metrics_fn=lambda: _persist_precomputed_metrics(trade_date_str, settings),
         build_report_fn=build_report,
         persist_report_fn=persist_report,
-        is_holiday_fn=runtime.is_holiday,
+        is_holiday_fn=effective_is_holiday,
         dry_run=settings.dry_run,
     )
 

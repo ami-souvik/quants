@@ -78,6 +78,28 @@ def check_fii_dii() -> tuple[bool, str, str]:
         return False, "ERR", str(exc)[:120]
 
 
+def check_bhavcopy() -> tuple[bool, str, str]:
+    from trader.discovery.calendar import prev_trading_day
+    from trader.ingestion.bhavcopy import parse_bhavcopy_csv
+    from trader.nse import BhavcopyBlockedError, get_nse_client
+
+    client = get_nse_client()
+    probe_date = prev_trading_day(date.today())
+    for _ in range(5):
+        try:
+            fetched = client.fetch_bhavcopy_csv(probe_date)
+            if fetched is not None:
+                raw_bytes, sha = fetched
+                rows, univ_cnt = parse_bhavcopy_csv(raw_bytes, probe_date)
+                return True, "200", f"{probe_date.isoformat()} rows={len(rows)} univ={univ_cnt} sha={sha[:8]}"
+            probe_date = prev_trading_day(probe_date)
+        except BhavcopyBlockedError as exc:
+            return False, "403", str(exc)[:120]
+        except Exception as exc:
+            return False, "ERR", str(exc)[:120]
+    return False, "404", "no bhavcopy published in last 5 trading days"
+
+
 def check_nse_endpoint(label: str, fn) -> tuple[bool, str, str]:
     try:
         data = fn()
@@ -120,6 +142,7 @@ def main() -> int:
         ("nse_holidays", lambda: check_nse_endpoint("holidays", nse.fetch_trading_holidays)),
         ("nse_asm", lambda: check_nse_endpoint("asm", nse.fetch_asm_symbols)),
         ("nse_gsm", lambda: check_nse_endpoint("gsm", nse.fetch_gsm_symbols)),
+        ("nse_bhavcopy", check_bhavcopy),
     ]
 
     any_failed = False
