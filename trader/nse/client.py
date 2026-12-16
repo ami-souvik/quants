@@ -16,6 +16,7 @@ import httpx
 logger = logging.getLogger(__name__)
 
 _NSE_BASE = "https://www.nseindia.com"
+_NSE_WARMUP_URL = f"{_NSE_BASE}/market-data/live-equity-market"
 
 _DEFAULT_HEADERS = {
     "User-Agent": (
@@ -55,11 +56,15 @@ class NSEClient:
         )
 
     def _warmup(self, client: httpx.Client) -> None:
-        try:
-            client.get(_NSE_BASE)
-            self._warmed_up = True
-        except Exception as exc:
-            logger.debug("[nse] Cookie warm-up failed (continuing): %s", exc)
+        html_headers = {"Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"}
+        for url in (_NSE_WARMUP_URL, _NSE_BASE):
+            try:
+                resp = client.get(url, headers=html_headers)
+                if resp.status_code < 400 or client.cookies:
+                    self._warmed_up = True
+                    return
+            except Exception as exc:
+                logger.debug("[nse] Cookie warm-up failed on %s (continuing): %s", url, exc)
 
     def get_json(
         self,
@@ -118,16 +123,37 @@ class NSEClient:
         return data if isinstance(data, list) else []
 
     def fetch_asm_symbols(self) -> set[str]:
-        """Fetch NSE Additional Surveillance Measure (ASM) symbols."""
-        data = self.get_json("/api/report-asm", params={"index": "equities"})
-        rows = data.get("data", []) if isinstance(data, dict) else []
-        return {str(r.get("symbol", "")).strip().upper() for r in rows if r.get("symbol")}
+        """
+        Fetch NSE Additional Surveillance Measure (ASM) symbols from /api/reportASM.
+        Handles NSE's `{"longterm": {"data": [...]}, "shortterm": {"data": [...]}}`
+        payload as well as flat `{"data": [...]}` or `[...]` fallbacks.
+        """
+        data = self.get_json("/api/reportASM")
+        rows: list[dict[str, Any]] = []
+        if isinstance(data, list):
+            rows = data
+        elif isinstance(data, dict):
+            if isinstance(data.get("data"), list):
+                rows.extend(data["data"])
+            for section in ("longterm", "shortterm"):
+                bucket = data.get(section)
+                if isinstance(bucket, dict) and isinstance(bucket.get("data"), list):
+                    rows.extend(bucket["data"])
+        return {str(r.get("symbol", "")).strip().upper() for r in rows if isinstance(r, dict) and r.get("symbol")}
 
     def fetch_gsm_symbols(self) -> set[str]:
-        """Fetch NSE Graded Surveillance Measure (GSM) symbols."""
-        data = self.get_json("/api/report-gsm", params={"index": "equities"})
-        rows = data.get("data", []) if isinstance(data, dict) else []
-        return {str(r.get("symbol", "")).strip().upper() for r in rows if r.get("symbol")}
+        """
+        Fetch NSE Graded Surveillance Measure (GSM) symbols from /api/reportGSM.
+        NSE returns a top-level list `[{"symbol": ...}, ...]`; also tolerates `{"data": [...]}`.
+        """
+        data = self.get_json("/api/reportGSM")
+        if isinstance(data, list):
+            rows = data
+        elif isinstance(data, dict):
+            rows = data.get("data", []) if isinstance(data.get("data"), list) else []
+        else:
+            rows = []
+        return {str(r.get("symbol", "")).strip().upper() for r in rows if isinstance(r, dict) and r.get("symbol")}
 
     def fetch_trading_holidays(self) -> list[dict[str, Any]]:
         """Fetch NSE capital market trading holidays."""

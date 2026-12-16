@@ -78,10 +78,24 @@ def check_fii_dii() -> tuple[bool, str, str]:
         return False, "ERR", str(exc)[:120]
 
 
+def check_nse_endpoint(label: str, fn) -> tuple[bool, str, str]:
+    try:
+        data = fn()
+        size = len(data) if hasattr(data, "__len__") else 0
+        if size > 0:
+            return True, "200", f"len={size}"
+        return False, "200", "empty response"
+    except Exception as exc:
+        return False, "ERR", str(exc)[:120]
+
+
 def main() -> int:
+    from trader.nse import get_nse_client
+
     today = date.today()
     from_d = (today - timedelta(days=7)).strftime("%d-%m-%Y")
     to_d = (today + timedelta(days=7)).strftime("%d-%m-%Y")
+    nse = get_nse_client()
 
     checks = [
         ("yfinance_price", check_yfinance),
@@ -102,20 +116,10 @@ def main() -> int:
             lambda: check_http_rss("https://www.business-standard.com/rss/markets-106.rss"),
         ),
         ("fii_dii", check_fii_dii),
-        (
-            "nse_corporate_actions",
-            lambda: check_http_json(
-                "https://www.nseindia.com/api/corporates-corporateActions",
-                params={"index": "equities", "from_date": from_d, "to_date": to_d},
-            ),
-        ),
-        (
-            "nse_holidays",
-            lambda: check_http_json(
-                "https://www.nseindia.com/api/holiday-master",
-                params={"type": "trading"},
-            ),
-        ),
+        ("nse_corporate_actions", lambda: check_nse_endpoint("corporate_actions", lambda: nse.fetch_corporate_actions(from_d, to_d))),
+        ("nse_holidays", lambda: check_nse_endpoint("holidays", nse.fetch_trading_holidays)),
+        ("nse_asm", lambda: check_nse_endpoint("asm", nse.fetch_asm_symbols)),
+        ("nse_gsm", lambda: check_nse_endpoint("gsm", nse.fetch_gsm_symbols)),
     ]
 
     any_failed = False

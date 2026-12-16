@@ -30,6 +30,7 @@ def _make_response(status_code: int, json_data=None) -> MagicMock:
 class TestNSEClientRetriesAndCookies:
     def test_warmup_runs_once_before_get(self):
         mock_http = MagicMock(spec=httpx.Client)
+        mock_http.cookies = {"nsit": "abc"}
         mock_http.get.side_effect = [
             _make_response(200),  # warmup
             _make_response(200, [{"category": "DII"}]),  # api call
@@ -39,7 +40,7 @@ class TestNSEClientRetriesAndCookies:
         data = client.get_json("/api/fiidiiTradeReact", client=mock_http)
 
         assert data == [{"category": "DII"}]
-        assert mock_http.get.call_args_list[0].args[0] == "https://www.nseindia.com"
+        assert mock_http.get.call_args_list[0].args[0] == "https://www.nseindia.com/market-data/live-equity-market"
         assert mock_http.get.call_args_list[1].args[0] == "https://www.nseindia.com/api/fiidiiTradeReact"
         assert client._warmed_up is True
 
@@ -107,10 +108,18 @@ class TestNSEClientDomainHelpers:
 
     def test_fetch_asm_and_gsm_symbols(self):
         client = get_nse_client()
-        with patch.object(client, "get_json", return_value={"data": [{"symbol": " foo "}, {"symbol": "BAR"}]}):
-            assert client.fetch_asm_symbols() == {"FOO", "BAR"}
-        with patch.object(client, "get_json", return_value={"data": [{"symbol": "baz"}]}):
-            assert client.fetch_gsm_symbols() == {"BAZ"}
+        asm_payload = {
+            "longterm": {"data": [{"symbol": " aaatech "}]},
+            "shortterm": {"data": [{"symbol": "ATMASTCO"}]},
+        }
+        with patch.object(client, "get_json", return_value=asm_payload) as mock_asm:
+            assert client.fetch_asm_symbols() == {"AAATECH", "ATMASTCO"}
+        mock_asm.assert_called_once_with("/api/reportASM")
+
+        gsm_payload = [{"symbol": " agstra "}, {"symbol": "XYZ"}]
+        with patch.object(client, "get_json", return_value=gsm_payload) as mock_gsm:
+            assert client.fetch_gsm_symbols() == {"AGSTRA", "XYZ"}
+        mock_gsm.assert_called_once_with("/api/reportGSM")
 
     def test_fetch_trading_holidays(self):
         client = get_nse_client()
