@@ -1,285 +1,170 @@
-# NSE LLM Trader
+# Quants — Autopilot Paper Trader (NSE/BSE)
 
-A personal, paper-trading multi-agent system for Indian equities (NSE).  
-Five LLM agents debate 15 large-cap Nifty 50 stocks every weekday at 16:30 IST (via GitHub Actions) and produce structured trade decisions. All fills are **simulated** — no real money is ever touched in Phase 1.
+A personal, **paper-only** stock research and autopilot trading system for Indian equities (`CNC` delivery). Every weekday after market close, it scans liquid NSE stocks, runs AI-assisted research and a weighted scorecard, validates trades through a deterministic **14-rule Autopilot Gate**, queues passing orders for the next session's open, enforces stops/targets from daily high/low bars, and sends Slack alerts.
 
-> **Paper Trading Mode only.** `PAPER_TRADING_MODE=true` is enforced at the top of `daily_run.py`.
-
----
-
-## How it works
-
-```
-16:30 IST (Mon–Fri, GitHub Actions)
-         │
-         ▼
-  ┌─────────────────┐
-  │  Data Ingestion  │  OHLCV · 18 RSS feeds · FII/DII flows
-  └────────┬────────┘
-           │  (per ticker, sequential)
-           ▼
-  ┌─────────────────┐
-  │  News Sentiment  │  Gemini 2.5 Flash — sentiment score 0–1
-  ├─────────────────┤
-  │   Technical      │  Gemini 2.5 Flash — RSI, MACD, ADX, ATR …
-  ├─────────────────┤
-  │  Fundamentals    │  Gemini 2.5 Flash — valuation, FII flows, macro
-  ├─────────────────┤
-  │  Bull vs Bear    │  Gemini 2.5 Flash — adversarial 3-point debate
-  ├─────────────────┤
-  │ Portfolio Manager│  Gemini 2.5 Flash (→ escalation model if confidence < 0.5)
-  └────────┬────────┘
-           │
-           ▼
-  ┌─────────────────┐
-  │  Paper Ledger   │  Simulated fill · cost model · circuit breakers
-  └────────┬────────┘
-           │
-           ▼
-  Supabase Postgres → Next.js dashboard (Vercel)
-```
-
-The full visual breakdown is available at `/how-it-works` in the dashboard.
+> **Paper Trading Mode only.** `PAPER_TRADING_MODE=true` is enforced at every entry point (`daily_run.py`, `pre_market.py`, `weekly_review.py`). Real money is never touched and broker order APIs are never imported or called.
 
 ---
 
-## Stock universe
+## How It Works
 
-15 large-cap Nifty 50 stocks across 7 sectors:
+The system runs on a three-job serverless schedule (GitHub Actions + Supabase Postgres + Vercel):
 
-| Symbol | Company | Sector |
-|--------|---------|--------|
-| RELIANCE | Reliance Industries | Energy |
-| TCS | Tata Consultancy Services | IT |
-| INFY | Infosys | IT |
-| HDFCBANK | HDFC Bank | Banking |
-| ICICIBANK | ICICI Bank | Banking |
-| AXISBANK | Axis Bank | Banking |
-| KOTAKBANK | Kotak Mahindra Bank | Banking |
-| BAJFINANCE | Bajaj Finance | NBFC |
-| HINDUNILVR | Hindustan Unilever | FMCG |
-| ITC | ITC Limited | FMCG |
-| LT | Larsen & Toubro | Capital Goods |
-| BHARTIARTL | Bharti Airtel | Telecom |
-| MARUTI | Maruti Suzuki | Auto |
-| ASIANPAINT | Asian Paints | Paints |
-| ADANIENT | Adani Enterprises | Conglomerate |
+| Job | Schedule (IST) | Entry Point | Purpose |
+| --- | --- | --- | --- |
+| **Post-Close Pipeline** | 16:30 Mon–Fri (`0 11 * * 1-5` UTC) | `python -m trader.daily_run` | Settles yesterday's queued orders at today's open, checks exits, marks NAV, scans & researches tomorrow's candidates |
+| **Pre-Market Digest** | 08:30 Mon–Fri (`0 3 * * 1-5` UTC) | `python -m trader.pre_market` | Sends Slack summary of queued orders & today's watchlist (makes no trading decisions) |
+| **Weekly Review** | 10:00 Sat (`30 4 * * 6` UTC) | `python -m trader.weekly_review` | Computes closed-trade stats vs Nifty 50, writes advisory lessons, and proposes whitelisted rule tweaks |
+| **Watchdog** | 18:00 Mon–Fri (`30 12 * * 1-5` UTC) | Vercel Cron `/api/cron/watchdog` | Alerts Slack if a trading day's post-close run is missing |
+
+### Inside the 16:30 IST Post-Close Run (Steps 0–6)
+
+**Only Step 4 uses language models.** Everything involving money, prices, sizing, fills, exits, gate rules, wallet balances, and alerts is deterministic Python.
+
+```
+Step 0 · Preflight      Enforce PAPER_TRADING_MODE, skip NSE holidays, load profile & wallet,
+                        and fail closed (DATA_STALE) if today's reference bar is missing.
+Step 1 · Settle Orders  Fill yesterday's QUEUED orders at today's open + 3 bps slippage + CNC costs.
+                        Cancel orders that gap >1.5% above the entry zone or open below stop.
+Step 2 · Exits          Check open positions against today's high/low:
+                        gap-down stop → intraday stop (wins ties) → Target 1 → horizon time exit.
+Step 3 · Mark & Brakes  Update NAV from holdings' close prices; check 10% drawdown, 15% single-name,
+                        40% sector breakers, and the 3% weekly loss brake.
+Step 4 · Research (LLM) Scan NSE 500 candidates (up to MAX_RESEARCH_CANDIDATES=8) and run the
+                        6-agent LangGraph pipeline (News, Technical, Fundamentals, Bull/Bear,
+                        Scorecard, Portfolio Manager).
+Step 5 · Levels & Gate  Compute entry zone, ATR/swing stop, Target 1/2, net R:R, and risk-rule size.
+                        Evaluate all 14 gate rules (G1–G14) and queue top survivors for next open.
+Step 6 · Publish        Save watchlist, research reports, gate results, metrics, daily report,
+                        and send batched Slack alerts + DIGEST_POST_CLOSE.
+```
+
+> **Next-open execution:** Decisions are made on today's final data and queued for **tomorrow's open**. A stock on today's watchlist is a candidate for the next trading session, never a trade filled at the close that was just analysed.
 
 ---
 
-## Project structure
+## Key Features
+
+- **Investor Profile First (`/profile`)**: Set your holding horizon (`Swing` ≤ 15d, `Positional` ≤ 126d, `Long term`), risk per trade (`0.5%`, `1%`, `2%`), max open positions (`3`, `5`, `8`), paper capital, and one-click `AUTOPILOT` toggle.
+- **Dynamic Watchlist (`/watchlist`) & Deep Dive (`/stock/[symbol]`)**: Scans liquid NSE 500 constituents ([nse500.csv](trader/config/nse500.csv)) for volume/price breakouts and institutional tailwinds. Each deep dive shows sourced thesis bullets, the 6-bar weighted scorecard, deterministic levels/sizing, and the full 14-rule Gate Checklist.
+- **Persistent Wallet (`trader/wallet/`)**: `PaperWallet` handles balance checks, paise-level rounding, and `DEBIT`/`CREDIT` transactions persisted to Postgres (`wallet_transactions`) and displayed in the **Wallet Ledger** on the Portfolio (`/`) page. Designed around a clean `Wallet` interface so a future live `BrokerWallet` plugs in without changing ledger logic.
+- **Isolated `MockRuntime` (`IS_MOCK=true`)**: Complete offline end-to-end mode ([trader/mock/](trader/mock/)) with deterministic market bars and mock LLM responses, plus a `MOCK DATA` banner in the dashboard.
+- **Multi-Instance Isolation (`INSTANCE_ID`)**: Every table and query is scoped by `INSTANCE_ID` (default `main`), letting you run isolated instances (e.g. `mock` or `rules_baseline`) in the same database.
+- **Weekly Learning Loop (`/review`)**: Tracks sample progress toward 50 closed trades, computes hit rate and average R vs Nifty 50, writes advisory lessons, and submits whitelisted rule proposals (`MIN_RR`, `MIN_SCORE`, `EVENT_WINDOW_DAYS`, `STOP_METHOD`) that require explicit human approval.
+
+---
+
+## Project Structure
 
 ```
-agentic-trading/
-├── trader/                   # Python backend
-│   ├── daily_run.py          # Post-close entry point — runs all 15 tickers sequentially
-│   ├── pre_market.py         # Pre-market digest entry point (stub)
-│   ├── weekly_review.py      # Weekly review entry point (stub)
-│   ├── smoke_data.py         # Data source reachability smoke test
-│   ├── agents/               # 5 LLM agents (base, news_sentiment, technical,
-│   │                         #   fundamentals, bull_bear, portfolio_manager)
-│   ├── ingestion/            # market_data, news (18 RSS feeds), fii_dii, dedup
-│   ├── orchestration/        # LangGraph state machine (graph, state, runner)
-│   ├── ledger/               # paper_trade, cost_model, circuit_breaker
-│   ├── storage/              # Supabase PostgreSQL helpers + report builder
-│   ├── metrics/              # Sharpe, Sortino, drawdown, benchmarks
-│   ├── api/                  # Optional/legacy FastAPI routes (not used by dashboard)
-│   ├── prompts/              # Agent prompts as versioned Markdown files
-│   ├── config/               # Pydantic settings + ticker list
-│   └── tests/                # pytest suite
-├── dashboard/                # Next.js 14 App Router (Vercel, reads Supabase directly)
-│   ├── vercel.json           # Vercel Cron watchdog (/api/cron/watchdog at 18:00 IST)
-│   └── app/
-│       ├── page.tsx          # Main dashboard (NAV chart, positions)
-│       ├── decisions/        # Agent decision log with date filter
-│       ├── metrics/          # Performance vs 5 benchmarks
-│       ├── logs/             # Daily run log viewer
-│       ├── report/           # Daily run report viewer
-│       └── how-it-works/     # Visual system architecture explainer
-├── supabase/                 # Postgres schema & additive migrations
-├── .github/workflows/        # Scheduled GitHub Actions (post_close, pre_market,
-│                             #   weekly_review, smoke_data, backup)
-├── legacy/infra/             # Unused legacy AWS Terraform/ECS config
-└── pyproject.toml
+quants/
+├── trader/
+│   ├── daily_run.py              # Post-close entry point (16:30 IST)
+│   ├── pre_market.py             # Pre-market Slack digest (08:30 IST)
+│   ├── weekly_review.py          # Weekly review job (Sat 10:00 IST)
+│   ├── smoke_data.py             # Data source reachability smoke test
+│   ├── agents/                   # 6 LLM agents (news, technical, fundamentals, bull_bear, scorecard, pm)
+│   ├── alerts/                   # Deterministic Slack Block Kit formatter, dedupe, roll-up
+│   ├── autopilot/                # 14-rule gate (G1–G14) & slot/sector ranking
+│   ├── config/                   # Pydantic settings, EffectiveRules, nse500.csv
+│   ├── discovery/                # Universe metadata, breakout scanner, holiday & event calendars
+│   ├── ingestion/                # yfinance OHLCV, RSS news, FII/DII flows, corporate actions, ASM/GSM restrictions
+│   ├── ledger/                   # PaperTradingLedger, deterministic exits, CNC cost model, circuit breakers
+│   ├── levels/                   # Deterministic entry zone, ATR/swing stop, Target 1/2, sizing
+│   ├── metrics/                  # Sharpe, Sortino, drawdown, benchmarks
+│   ├── mock/                     # Isolated MockRuntime & deterministic fixtures (IS_MOCK=true)
+│   ├── orchestration/            # runner.py, runtime.py, research graph.py, modular steps/ (Steps 0–6)
+│   ├── prompts/                  # Versioned Markdown agent prompts
+│   ├── review/                   # Weekly closed-trade stats & whitelisted rule proposals
+│   ├── storage/                  # Supabase PostgreSQL persistence & report builder
+│   ├── wallet/                   # Wallet interface, PaperWallet, BrokerWallet slot
+│   └── tests/                    # Offline pytest suite (240 tests)
+├── dashboard/                    # Next.js 14 App Router (@polaris-frame/ui + Tailwind v4)
+│   ├── app/                      # Portfolio (/), Watchlist, Decisions, Review, Analytics, Logs, Report, System, Profile, Stock Deep Dive
+│   └── lib/                      # Direct Postgres reader (supabase-data.ts), Better Auth, server-side write routes
+├── supabase/
+│   ├── schema.sql                # Full Postgres schema snapshot
+│   └── migrations/               # Additive migrations (002, 003_autopilot_v1, 004_wallet)
+├── docs/                         # Numbered documentation (start at docs/README.md)
+└── .github/workflows/            # post_close.yml, pre_market.yml, weekly_review.yml, ci.yml, backup.yml
 ```
 
 ---
 
-## Prerequisites
+## Local Setup
 
-- Python 3.12+ (`uv`)
-- Node.js 18+
-- Supabase PostgreSQL database (`DATABASE_URL`)
-
----
-
-## Local setup
-
-### 1. Clone and install
+### 1. Install dependencies
 
 ```bash
-git clone <repo-url>
-cd quants
-
-# Python dependencies (Python 3.12, uses uv.lock)
+# Python 3.12+ with uv
 uv sync --python 3.12 --frozen --extra dev
 
-# Dashboard dependencies
+# Next.js dashboard
 cd dashboard && npm install && cd ..
 ```
 
 ### 2. Configure environment
 
 ```bash
-# Python pipeline env (at repo root)
 cp .env.example .env
-# Edit .env — set DATABASE_URL and at minimum ANTHROPIC_API_KEY or GEMINI_API_KEY
-# Leave KITE_* empty — Phase 2 only
-
-# Next.js dashboard env (in dashboard/)
-# Next.js reads dashboard/.env.local — set DATABASE_URL, BETTER_AUTH_SECRET, BETTER_AUTH_URL
-cp .env.example dashboard/.env.local
+cp dashboard/.env.example dashboard/.env.local
 ```
 
-Key variables:
+Set at minimum:
+- `DATABASE_URL` in both `.env` and `dashboard/.env.local` (use Supabase's **Session Pooler** IPv4 URI if your network or GitHub Actions runner is IPv4-only).
+- `GEMINI_API_KEY` or `ANTHROPIC_API_KEY` in `.env` (or leave blank to fall back to local Ollama via `OLLAMA_BASE_URL` / `OLLAMA_MODEL`).
+- `BETTER_AUTH_SECRET` and `BETTER_AUTH_URL=http://localhost:3000` in `dashboard/.env.local`.
+- Optional: `SLACK_WEBHOOK_URL`, `SLACK_ALERTS_ENABLED=true`, `INSTANCE_ID=main`.
 
-| Variable | Where | Description |
-|----------|-------|-------------|
-| `DATABASE_URL` | Root + Dashboard | Supabase PostgreSQL connection string |
-| `ANTHROPIC_API_KEY` | Root | Claude API key (Haiku/Sonnet agents) |
-| `GEMINI_API_KEY` | Root | Gemini API key (Flash agents) |
-| `BETTER_AUTH_SECRET` | Dashboard | Random 32+ char secret for Better Auth sessions |
-| `BETTER_AUTH_URL` | Dashboard | Dashboard base URL (`http://localhost:3000` locally) |
-| `SLACK_WEBHOOK_URL` | Root + Dashboard | Slack incoming webhook for failure & watchdog alerts |
-| `CRON_SECRET` | Dashboard | Vercel Cron bearer token for `/api/cron/watchdog` |
-| `PAPER_TRADING_MODE` | Root | Must be `true` in Phase 1 |
-| `DRY_RUN` | Root | `true` = run pipeline but skip all database writes |
-| `OLLAMA_BASE_URL` | Root | Local Ollama fallback when cloud API keys are absent |
+### 3. Apply database schema & migrations
 
-If both `ANTHROPIC_API_KEY` and `GEMINI_API_KEY` are empty, agents automatically fall back to Ollama (`OLLAMA_MODEL`, default `llama3.2:3b`).
+Run these in order via `psql "$DATABASE_URL"` or the Supabase SQL Editor:
+1. [supabase/schema.sql](supabase/schema.sql)
+2. [supabase/migrations/002_precomputed_metrics.sql](supabase/migrations/002_precomputed_metrics.sql)
+3. [supabase/migrations/003_autopilot_v1.sql](supabase/migrations/003_autopilot_v1.sql)
+4. [supabase/migrations/004_wallet.sql](supabase/migrations/004_wallet.sql)
 
-### 3. Initialize Supabase schema (first time)
-
-Run [supabase/schema.sql](supabase/schema.sql) and [supabase/migrations/002_precomputed_metrics.sql](supabase/migrations/002_precomputed_metrics.sql) in the Supabase SQL Editor (or via `psql "$DATABASE_URL"`).
-
-### 4. Start the dashboard
+### 4. Run the pipeline & dashboard
 
 ```bash
-cd dashboard
-npm run dev
-# → http://localhost:3000
+# Option A: Full end-to-end mock run (no external market or LLM API calls)
+IS_MOCK=true INSTANCE_ID=mock TRADE_DATE=2026-06-02 .venv/bin/python -m trader.daily_run
+
+# Option B: Dry-run with live market/LLM data (no DB writes)
+DRY_RUN=true .venv/bin/python -m trader.daily_run
+
+# Option C: Live paper-trading post-close run (after 16:30 IST, or pass TRADE_DATE=YYYY-MM-DD)
+.venv/bin/python -m trader.daily_run
+
+# Start the dashboard (http://localhost:3000)
+cd dashboard && npm run dev
 ```
 
-The Next.js dashboard reads directly from Supabase Postgres server-side (`DATABASE_URL`). FastAPI (`trader/api`, `trader/main.py`) is optional/legacy and not required in the request path.
-
----
-
-## Running the pipeline
-
-### Smoke-test all data sources
-
-```bash
-uv run python -m trader.smoke_data
-```
-
-Checks `yfinance`, NSE/ET/Livemint/Business Standard RSS feeds, FII/DII flows, corporate actions, and NSE trading holidays.
-
-### Manual daily run
-
-```bash
-# Dry-run (no DB writes, full agent execution)
-DRY_RUN=true uv run python -m trader.daily_run
-
-# Full paper-trade run (writes positions, decisions, trades, NAV, and precomputed metrics)
-uv run python -m trader.daily_run
-```
-
-The pipeline is idempotent — running it twice on the same date is safe (the second run is a no-op).
+*(If running against `INSTANCE_ID=mock`, pass `IS_MOCK=true NEXT_PUBLIC_IS_MOCK=true INSTANCE_ID=mock npm run dev` so the dashboard reads the `mock` instance and displays the `MOCK DATA` indicator.)*
 
 ---
 
 ## Tests
 
-```bash
-uv run pytest trader/tests/
+All Python tests run offline with no network, LLM API, or database required:
 
-# Individual suites
-uv run pytest trader/tests/test_cost_model.py   # Must pass — financial arithmetic
-uv run pytest trader/tests/test_agents.py       # Schema validation + circuit breakers
-uv run pytest trader/tests/test_ledger.py       # Position limits + NAV calculation
-uv run pytest trader/tests/test_ingestion.py    # News fetch + dedup
+```bash
+# Backend suite
+.venv/bin/pytest -q
+
+# Python linter
+.venv/bin/ruff check .
+
+# Dashboard type-check, lint, and production build
+cd dashboard && npm run type-check && npm run lint && npm run build
 ```
 
 ---
 
-## Serverless deployment (GitHub Actions + Supabase + Vercel)
+## Documentation
 
-- **Pipeline schedules (GitHub Actions in `.github/workflows/`):**
-  - `post_close.yml`: Mon–Fri 11:00 UTC (16:30 IST) — runs `python -m trader.daily_run`
-  - `pre_market.yml`: Mon–Fri 03:00 UTC (08:30 IST) — runs `python -m trader.pre_market`
-  - `weekly_review.yml`: Saturday 04:30 UTC (10:00 IST) — runs `python -m trader.weekly_review`
-  - `smoke_data.yml`: Manual dispatch — checks reachability of yfinance, RSS feeds, FII/DII, NSE APIs
-  - `backup.yml`: Sunday 05:00 UTC (+ manual dispatch) — dumps Supabase Postgres to a compressed workflow artifact (30-day retention)
-- **Database:** Supabase Postgres (`supabase/schema.sql`, `supabase/migrations/002_precomputed_metrics.sql`).
-- **Dashboard & Watchdog (Vercel):** Set the Vercel Root Directory to `dashboard/`, add `DATABASE_URL`, `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL`, `SLACK_WEBHOOK_URL`, and `CRON_SECRET` as Vercel environment variables. The app reads Supabase Postgres directly in Server Components and Route Handlers, and runs `/api/cron/watchdog` at 12:30 UTC (18:00 IST) Mon–Fri to alert Slack if a trading day's `post_close` run is missing.
-- **GitHub Actions secrets:** `DATABASE_URL`, `GEMINI_API_KEY`, `ANTHROPIC_API_KEY`, `SLACK_WEBHOOK_URL`, `REDDIT_CLIENT_ID`, `REDDIT_CLIENT_SECRET`.
-- **Legacy:** `legacy/infra/` (Terraform/ECS) and `trader/api/` (FastAPI) are unused in the serverless setup.
+Read [docs/README.md](docs/README.md) for the full numbered guide covering architecture, Steps 0–6, Gate rules `G1`–`G14`, data model, alerts, configuration, operations runbook, and [docs/MOCK_E2E_GUIDE.md](docs/MOCK_E2E_GUIDE.md).
 
 ---
 
-## Transaction costs (India 2025–26, CNC delivery)
-
-| Charge | Rate |
-|--------|------|
-| Brokerage | ₹0 (Zerodha free delivery) |
-| STT | 0.1% buy + 0.1% sell |
-| NSE txn charge | 0.00297% both sides |
-| GST | 18% on (brokerage + txn + SEBI fee) |
-| SEBI fee | ₹10/crore |
-| Stamp duty | 0.015% on buy only |
-| DP charges | ₹15.93 on sell only |
-| **Round-trip total** | **~25.5–28 bps** |
-
-The Portfolio Manager only places a BUY if the expected move exceeds the 28 bps cost hurdle.
-
----
-
-## Circuit breakers
-
-| Breaker | Trigger | Effect |
-|---------|---------|--------|
-| Portfolio Drawdown | ≥ 10% NAV | No new BUY — EXIT/HOLD only |
-| LLM Cost | Daily spend > $1.00 | Alert + cheaper model substituted |
-| Concentration | Any position ≥ 15% NAV | No further adds |
-| Sector Cap | Any sector ≥ 40% NAV | No new entries in that sector |
-| Restricted Ticker | Stock on NSE ASM/GSM/T2T | Force EXIT |
-| Quiet Skip | No news 24 h AND price Δ < 1.5% | Skip pipeline entirely |
-
----
-
-## Legacy AWS deployment
-
-The previous AWS Terraform/ECS configuration has been archived to `legacy/infra/` and is no longer used.
-
----
-
-## Phase roadmap
-
-| Phase | Status | Description |
-|-------|--------|-------------|
-| **Phase 1** | Active | Paper trading — all decisions simulated, no real orders |
-| **Phase 2** | Future | Live trading via Zerodha Kite API — unlocks after 30-day Phase 1 validation |
-
----
-
-## Key constraints (never relax in Phase 1)
-
-- `PAPER_TRADING_MODE=true` checked at the top of `daily_run.py` — exits if false
-- `kiteconnect` order-placement methods (`place_order`, `modify_order`, `cancel_order`) must not exist in the codebase until Phase 2
-- All datetimes must be timezone-aware IST (`Asia/Kolkata`)
-- Never store full article body — headline + URL + 2-sentence summary only
-- Secrets loaded from environment / GitHub Actions secrets / Vercel env vars only — `.env` is gitignored
-
----
-
-*Personal experiment. Not financial advice.*
+*Personal paper-trading experiment. Not financial advice.*
