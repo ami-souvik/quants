@@ -522,3 +522,14 @@ export interface ReviewSummaryResponse {
   lessons: LessonItem[];
   proposals: RuleProposalItem[];
 }
+
+
+export interface WalletTransactionItem {
+  tx_id: string;
+  side: "DEBIT" | "CREDIT" | string;
+  amount_inr: number;
+  balance_after_inr: number;
+  reference: string;
+  metadata: Record<string, unknown>;
+  created_at: string | null;
+}

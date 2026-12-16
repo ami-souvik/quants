@@ -13,7 +13,8 @@ from trader.wallet import BrokerWallet, InsufficientFundsError, PaperWallet
 
 class TestPaperWallet:
     def test_debit_credit_and_balance_checks(self):
-        w = PaperWallet(100_000.0)
+        recorded = []
+        w = PaperWallet(100_000.0, on_transaction=recorded.append)
         assert w.balance() == 100_000.0
         assert w.can_afford(50_000.0) is True
         assert w.can_afford(150_000.0) is False
@@ -27,6 +28,7 @@ class TestPaperWallet:
         assert tx2.side == "CREDIT"
         assert w.balance() == 75_000.0
         assert len(w.transactions()) == 2
+        assert len(recorded) == 2
 
     def test_overdraft_raises_insufficient_funds(self):
         w = PaperWallet(1_000.0)

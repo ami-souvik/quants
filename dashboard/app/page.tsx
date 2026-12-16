@@ -22,6 +22,7 @@ import {
   getPositions,
   getProfile,
   getRecentAlerts,
+  getWalletTransactions,
 } from "@/lib/supabase-data";
 import { NavChart } from "@/components/NavChart";
 import { PositionsTable } from "@/components/PositionsTable";
@@ -41,12 +42,13 @@ async function getData() {
       getMetricsSummary(),
       getDailyNav(),
     ]);
-    const [profile, pendingOrders, alerts] = await Promise.all([
+    const [profile, pendingOrders, alerts, walletTxs] = await Promise.all([
       getProfile().catch(() => null),
       getPendingOrders().catch(() => []),
       getRecentAlerts(10).catch(() => []),
+      getWalletTransactions(15).catch(() => []),
     ]);
-    return { health, positions, metrics, nav, profile, pendingOrders, alerts, error: null };
+    return { health, positions, metrics, nav, profile, pendingOrders, alerts, walletTxs, error: null };
   } catch (err) {
     return {
       health: null,
@@ -56,6 +58,7 @@ async function getData() {
       profile: null,
       pendingOrders: [],
       alerts: [],
+      walletTxs: [],
       error: err instanceof Error ? err.message : "Failed to load data",
     };
   }
@@ -66,7 +69,7 @@ function signed(v: number) {
 }
 
 export default async function DashboardPage() {
-  const { health, positions, metrics, nav, profile, pendingOrders, alerts, error } = await getData();
+  const { health, positions, metrics, nav, profile, pendingOrders, alerts, walletTxs, error } = await getData();
 
   if (error || !health || !positions || !metrics || !nav) {
     return (
@@ -327,6 +330,63 @@ export default async function DashboardPage() {
           <AlertFeed alerts={alerts} />
         </Card>
       </div>
+
+      <Card
+        title="Wallet Ledger"
+        subtitle={`Latest ${walletTxs.length} cash debit/credit entries · Balance ${formatINR(positions.cash_inr)}`}
+      >
+        {walletTxs.length === 0 ? (
+          <EmptyState
+            title="NO WALLET TRANSACTIONS"
+            description="Cash debits (BUY fills) and credits (exits) appear here after the next post-close fill"
+          />
+        ) : (
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Time</TableHead>
+                <TableHead>Side</TableHead>
+                <TableHead>Reference</TableHead>
+                <TableHead align="right">Amount</TableHead>
+                <TableHead align="right">Balance After</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {walletTxs.map((tx) => {
+                const isCredit = tx.side === "CREDIT";
+                return (
+                  <TableRow key={tx.tx_id}>
+                    <TableCell className="font-mono text-[12px] text-[#616161]">
+                      {tx.created_at
+                        ? tx.created_at.slice(0, 16).replace("T", " ")
+                        : "—"}
+                    </TableCell>
+                    <TableCell>
+                      <Badge tone={isCredit ? "success" : "warning"}>
+                        {tx.side}
+                      </Badge>
+                    </TableCell>
+                    <TableCell className="font-mono text-[13px] font-medium text-[#101010]">
+                      {tx.reference}
+                    </TableCell>
+                    <TableCell
+                      align="right"
+                      numeric
+                      className={isCredit ? "text-bull" : "text-[#101010]"}
+                    >
+                      {isCredit ? "+" : "-"}
+                      {formatINR(tx.amount_inr, 2)}
+                    </TableCell>
+                    <TableCell align="right" numeric>
+                      {formatINR(tx.balance_after_inr, 2)}
+                    </TableCell>
+                  </TableRow>
+                );
+              })}
+            </TableBody>
+          </Table>
+        )}
+      </Card>
 
       <Card muted className="py-3">
         <div className="flex flex-wrap items-center justify-between gap-3 text-xs">

@@ -316,3 +316,22 @@ CREATE TABLE IF NOT EXISTS rule_overrides (
     approved_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     PRIMARY KEY (instance_id, key)
 );
+
+
+-- ==============================================================================
+-- Wallet Transactions (Migration 004)
+-- ==============================================================================
+
+CREATE TABLE IF NOT EXISTS wallet_transactions (
+    id BIGSERIAL PRIMARY KEY,
+    tx_id TEXT UNIQUE NOT NULL,
+    instance_id TEXT NOT NULL DEFAULT 'main',
+    side TEXT NOT NULL,
+    amount_inr NUMERIC(14, 4) NOT NULL,
+    balance_after_inr NUMERIC(14, 4) NOT NULL,
+    reference TEXT NOT NULL,
+    metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_wallet_tx_instance_created
+    ON wallet_transactions(instance_id, created_at DESC);

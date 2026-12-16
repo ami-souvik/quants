@@ -8,7 +8,7 @@ Docs: docs/09-modules.md
 from __future__ import annotations
 
 import uuid
-from typing import Any
+from typing import Any, Callable
 
 from trader.wallet.base import InsufficientFundsError, Wallet, WalletTransaction
 
@@ -16,13 +16,19 @@ from trader.wallet.base import InsufficientFundsError, Wallet, WalletTransaction
 class PaperWallet(Wallet):
     """
     Simulated INR cash wallet with paise-level rounding and non-negative balance guard.
+    Accepts an optional `on_transaction` hook for persistent Postgres audit logging.
     """
 
-    def __init__(self, initial_balance_inr: float) -> None:
+    def __init__(
+        self,
+        initial_balance_inr: float,
+        on_transaction: Callable[[WalletTransaction], None] | None = None,
+    ) -> None:
         if initial_balance_inr < 0:
             raise ValueError("Initial wallet balance cannot be negative.")
         self._balance_inr = round(float(initial_balance_inr), 2)
         self._transactions: list[WalletTransaction] = []
+        self._on_transaction = on_transaction
 
     def balance(self) -> float:
         return self._balance_inr
@@ -58,6 +64,8 @@ class PaperWallet(Wallet):
             metadata=dict(metadata or {}),
         )
         self._transactions.append(tx)
+        if self._on_transaction is not None:
+            self._on_transaction(tx)
         return tx
 
     def credit(
@@ -79,6 +87,8 @@ class PaperWallet(Wallet):
             metadata=dict(metadata or {}),
         )
         self._transactions.append(tx)
+        if self._on_transaction is not None:
+            self._on_transaction(tx)
         return tx
 
     def transactions(self) -> list[WalletTransaction]:

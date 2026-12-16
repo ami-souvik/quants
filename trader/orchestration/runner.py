@@ -346,14 +346,28 @@ def _build_macro_context(nifty_df) -> dict:
     }
 
 
+def _persist_wallet_tx(tx) -> None:
+    try:
+        postgres.put_wallet_transaction({
+            "tx_id": tx.tx_id,
+            "side": tx.side,
+            "amount_inr": tx.amount_inr,
+            "balance_after_inr": tx.balance_after_inr,
+            "reference": tx.reference,
+            "metadata": tx.metadata,
+        })
+    except Exception as exc:
+        logger.warning("Failed to persist wallet transaction %s: %s", tx.tx_id, exc)
+
+
 def _load_ledger(trade_date_str: str) -> PaperTradingLedger:
     """
-    Load the ledger from DynamoDB if a previous run exists, else start from scratch.
-    Uses yesterday's NAV + today's open positions.
+    Load the ledger from PostgreSQL if a previous run exists, else start from scratch.
+    Uses yesterday's NAV + today's open positions, backed by a persistent PaperWallet.
     """
     from datetime import date, timedelta
+    from trader.wallet import PaperWallet
 
-    settings = get_settings()
     today = date.fromisoformat(trade_date_str)
     yesterday = (today - timedelta(days=1)).isoformat()
 
@@ -361,16 +375,20 @@ def _load_ledger(trade_date_str: str) -> PaperTradingLedger:
     nav_item = postgres.get_nav(yesterday)
     if nav_item is None:
         logger.info("No prior NAV found — initialising ledger from scratch.")
-        return PaperTradingLedger.from_scratch(trade_date_str)
+        ledger = PaperTradingLedger.from_scratch(trade_date_str)
+        ledger.wallet = PaperWallet(ledger.cash_inr, on_transaction=_persist_wallet_tx)
+        return ledger
 
     # Load today's open positions from PostgreSQL
     position_items: list[dict] = postgres.get_open_positions()
 
-    return PaperTradingLedger.from_snapshot(
+    ledger = PaperTradingLedger.from_snapshot(
         nav_item=nav_item,
         position_items=position_items,
         trade_date=trade_date_str,
     )
+    ledger.wallet = PaperWallet(ledger.cash_inr, on_transaction=_persist_wallet_tx)
+    return ledger
 
 
 def _persist_open_positions(ledger: PaperTradingLedger, date_str: str) -> None:
