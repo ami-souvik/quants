@@ -66,9 +66,6 @@ def check_restriction_status(
     Return 'RESTRICTED', 'CLEAR', or 'UNKNOWN' for `symbol` on `trade_date`.
     UNKNOWN fails closed for new entries (G3) without force-selling holdings.
     """
-    if get_settings().is_mock:
-        return "CLEAR"
-
     sym = symbol.strip().upper()
     if trade_date not in _DAILY_CACHE:
         _DAILY_CACHE[trade_date] = fetch_fn()

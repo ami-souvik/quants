@@ -37,18 +37,19 @@ def run_preflight(
     db: Any,
     load_ledger_fn: Callable[[str], PaperTradingLedger],
     fetch_ref_bars_fn: Callable[[str], list[dict[str, Any]]],
+    is_holiday_fn: Callable[[str], bool] = is_nse_holiday,
     settings: Settings | None = None,
 ) -> PreflightResult:
     """
     Execute Step 0 preflight checks for `trade_date`.
-    If reference market data for `trade_date` is missing (and not IS_MOCK),
+    If reference market data for `trade_date` is missing,
     returns should_run=False with skip_reason="STALE_DATA" and a DATA_STALE alert.
     """
     cfg = settings or get_settings()
     if not cfg.paper_trading_mode:
         raise RuntimeError("PAPER_TRADING_MODE must be True.")
 
-    if not cfg.is_mock and is_nse_holiday(trade_date):
+    if is_holiday_fn(trade_date):
         logger.info("[step0] NSE holiday (%s) — skipping.", trade_date)
         return PreflightResult(should_run=False, skip_reason="HOLIDAY")
 
@@ -57,23 +58,22 @@ def run_preflight(
         return PreflightResult(should_run=False, skip_reason="ALREADY_COMPLETED")
 
     # Freshness check: verify reference bar for trade_date exists (unless mock)
-    if not cfg.is_mock:
-        ref_bars = fetch_ref_bars_fn(trade_date)
-        has_today = any(str(b.get("date", ""))[:10] == trade_date for b in ref_bars)
-        if not has_today:
-            logger.error("[step0] Reference bar missing for %s — DATA_STALE.", trade_date)
-            return PreflightResult(
-                should_run=False,
-                skip_reason="STALE_DATA",
-                alerts=[
-                    AlertEvent(
-                        kind="DATA_STALE",
-                        severity="URGENT",
-                        run_date=trade_date,
-                        payload={"feed": "yfinance", "age": f"missing {trade_date}"},
-                    )
-                ],
-            )
+    ref_bars = fetch_ref_bars_fn(trade_date)
+    has_today = any(str(b.get("date", ""))[:10] == trade_date for b in ref_bars)
+    if not has_today:
+        logger.error("[step0] Reference bar missing for %s — DATA_STALE.", trade_date)
+        return PreflightResult(
+            should_run=False,
+            skip_reason="STALE_DATA",
+            alerts=[
+                AlertEvent(
+                    kind="DATA_STALE",
+                    severity="URGENT",
+                    run_date=trade_date,
+                    payload={"feed": "yfinance", "age": f"missing {trade_date}"},
+                )
+            ],
+        )
 
     profile = None
     overrides: dict[str, str] = {}

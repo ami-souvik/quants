@@ -14,7 +14,8 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 
 from trader.alerts.slack import AlertEvent, send
-from trader.discovery.calendar import is_nse_holiday
+from trader.config.settings import get_settings
+from trader.orchestration.runtime import get_runtime
 from trader.storage import postgres
 
 logging.basicConfig(
@@ -31,11 +32,10 @@ def main() -> int:
         logger.critical("PAPER_TRADING_MODE must be true. Aborting.")
         return 1
 
-    from trader.config.settings import get_settings
     settings = get_settings()
-
-    run_date = os.environ.get("TRADE_DATE") or datetime.now(IST).date().isoformat()
-    if not settings.is_mock and is_nse_holiday(run_date):
+    runtime = get_runtime(settings)
+    run_date = os.environ.get("TRADE_DATE") or settings.trade_date or datetime.now(IST).date().isoformat()
+    if runtime.is_holiday(run_date):
         logger.info("NSE holiday (%s) — skipping pre-market digest.", run_date)
         return 0
 
@@ -44,28 +44,34 @@ def main() -> int:
         watchlist = postgres.get_watchlist()
     except Exception as exc:
         logger.warning("Pre-market digest DB read failed: %s", exc)
-        send(AlertEvent(
-            kind="RUN_FAILED",
-            severity="URGENT",
-            run_date=run_date,
-            payload={"job": "pre_market", "error": str(exc)},
-        ))
+        send(
+            AlertEvent(
+                kind="RUN_FAILED",
+                severity="URGENT",
+                run_date=run_date,
+                payload={"job": "pre_market", "error": str(exc)},
+            ),
+            is_holiday_fn=runtime.is_holiday,
+        )
         return 1
 
     queued_syms = ", ".join(f"{o['symbol']}({o['qty']})" for o in queued) or "none"
     skipped = [w for w in watchlist if w.get("status") == "SKIPPED"]
     summary = f"Queued: {queued_syms} | Skipped: {len(skipped)}"
 
-    send(AlertEvent(
-        kind="DIGEST_PRE_MARKET",
-        severity="INFO",
-        run_date=run_date,
-        payload={
-            "queued_count": len(queued),
-            "watchlist_count": len(watchlist),
-            "summary": summary,
-        },
-    ))
+    send(
+        AlertEvent(
+            kind="DIGEST_PRE_MARKET",
+            severity="INFO",
+            run_date=run_date,
+            payload={
+                "queued_count": len(queued),
+                "watchlist_count": len(watchlist),
+                "summary": summary,
+            },
+        ),
+        is_holiday_fn=runtime.is_holiday,
+    )
     logger.info("Pre-market digest completed for %s.", run_date)
     return 0
 

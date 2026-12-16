@@ -204,7 +204,7 @@ def fundamentals_node(state: dict) -> dict:
 
 def bull_bear_node(state: dict) -> dict:
     ticker = state["ticker"]
-    _, _, _, bb_agent, _ = _agents()
+    _, _, _, bb_agent, *_ = _agents()
     t0 = time.time()
 
     output, usage, valid = bb_agent.run(
@@ -265,7 +265,7 @@ def _build_pm_node(ledger: "PaperTradingLedger", daily_cost_ref: list[float]):
     """
     def portfolio_manager_node(state: dict) -> dict:
         ticker = state["ticker"]
-        _, _, _, _, pm_agent = _agents()
+        _, _, _, _, pm_agent, _ = _agents()
         t0 = time.time()
 
         snapshot = state.get("portfolio_snapshot", {})

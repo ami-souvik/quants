@@ -1008,3 +1008,48 @@ def get_rule_overrides(instance_id: str | None = None) -> dict[str, str]:
         with conn.cursor() as cur:
             cur.execute(sql, (inst,))
             return {r["key"]: r["value"] for r in cur.fetchall()}
+
+
+# ─── Wallet Transactions ──────────────────────────────────────────────────────
+
+def put_wallet_transaction(tx: dict, instance_id: str | None = None) -> None:
+    """Persist a wallet DEBIT/CREDIT transaction for audit and multi-tenant isolation."""
+    if get_settings().dry_run:
+        return
+    inst = _inst(instance_id)
+    sql = """
+    INSERT INTO wallet_transactions (
+        tx_id, instance_id, side, amount_inr, balance_after_inr, reference, metadata
+    ) VALUES (%s, %s, %s, %s, %s, %s, %s::jsonb)
+    ON CONFLICT (tx_id) DO NOTHING;
+    """
+    with _get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                sql,
+                (
+                    tx["tx_id"],
+                    inst,
+                    tx["side"],
+                    float(tx["amount_inr"]),
+                    float(tx["balance_after_inr"]),
+                    tx["reference"],
+                    json.dumps(_serialize_for_json(tx.get("metadata", {}))),
+                ),
+            )
+        conn.commit()
+
+
+def get_wallet_transactions(limit: int = 50, instance_id: str | None = None) -> list[dict]:
+    inst = _inst(instance_id)
+    sql = """
+    SELECT tx_id, instance_id, side, amount_inr, balance_after_inr, reference, metadata, created_at
+    FROM wallet_transactions
+    WHERE instance_id = %s
+    ORDER BY created_at DESC
+    LIMIT %s;
+    """
+    with _get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(sql, (inst, limit))
+            return [_serialize_for_json(r) for r in cur.fetchall()]

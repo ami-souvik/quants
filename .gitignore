@@ -57,6 +57,7 @@ node_modules/
 out/
 dashboard/.next/
 dashboard/node_modules/
+*.tsbuildinfo
 
 # Coverage
 htmlcov/

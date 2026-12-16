@@ -970,3 +970,29 @@ export async function getReviewSummary(): Promise<import("@/lib/api").ReviewSumm
     })),
   };
 }
+
+
+export async function getWalletTransactions(
+  limit = 15
+): Promise<import("@/lib/api").WalletTransactionItem[]> {
+  assertDatabaseUrl();
+  const pool = getPool();
+  const { rows } = await pool.query(
+    `SELECT tx_id, side, amount_inr, balance_after_inr, reference, metadata, created_at
+     FROM wallet_transactions
+     WHERE instance_id = $1
+     ORDER BY created_at DESC
+     LIMIT $2`,
+    [INSTANCE_ID, limit]
+  );
+  return rows.map((r) => ({
+    tx_id: r.tx_id,
+    side: r.side,
+    amount_inr: num(r.amount_inr, 0),
+    balance_after_inr: num(r.balance_after_inr, 0),
+    reference: r.reference ?? "",
+    metadata: r.metadata ?? {},
+    created_at:
+      r.created_at instanceof Date ? r.created_at.toISOString() : r.created_at,
+  }));
+}

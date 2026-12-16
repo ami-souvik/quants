@@ -152,3 +152,21 @@ class TestStep2ExitsAndStep3Mark:
         )
         assert mark_res.weekly_loss_brake_tripped is True
         assert any(a.kind == "WEEKLY_LOSS_BRAKE" for a in mark_res.alerts)
+
+
+def test_graph_agents_unpacking_matches_tuple_length():
+    from trader.orchestration.graph import _agents
+    agents = _agents()
+    assert len(agents) == 6
+    news_agent, *_ = agents
+    _, tech_agent, *_ = agents
+    _, _, fund_agent, *_ = agents
+    _, _, _, bb_agent, *_ = agents
+    _, _, _, _, pm_agent, _ = agents
+    *_, scorecard_agent = agents
+    assert news_agent is agents[0]
+    assert tech_agent is agents[1]
+    assert fund_agent is agents[2]
+    assert bb_agent is agents[3]
+    assert pm_agent is agents[4]
+    assert scorecard_agent is agents[5]

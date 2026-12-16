@@ -128,6 +128,9 @@ class Settings(BaseSettings):
     # Full end-to-end mock mode (mock market data, news, events, and LLM responses)
     is_mock: bool = Field(default=False)
 
+    # Optional trade date override (yyyy-mm-dd) for backfill / manual runs
+    trade_date: str = Field(default="")
+
     # Schema retry behaviour
     agent_schema_retry_enabled: bool = Field(default=True)
 

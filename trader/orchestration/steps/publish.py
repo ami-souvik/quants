@@ -36,6 +36,7 @@ def run_publish_step(
     persist_metrics_fn: Callable[[], None],
     build_report_fn: Callable[..., dict[str, Any]],
     persist_report_fn: Callable[[dict[str, Any]], None],
+    is_holiday_fn: Callable[[str], bool] | None = None,
     dry_run: bool = False,
 ) -> None:
     """
@@ -72,8 +73,9 @@ def run_publish_step(
     except Exception as exc:
         logger.error("[step6] Failed to build/persist daily report: %s", exc)
 
+    holiday_kw = {"is_holiday_fn": is_holiday_fn} if is_holiday_fn else {}
     if alert_events:
-        send_batch(alert_events)
+        send_batch(alert_events, **holiday_kw)
 
     near_stop_syms = [
         p.ticker for p in ledger.positions.values()
@@ -92,4 +94,4 @@ def run_publish_step(
             "open_positions": nav_snap.open_positions,
             "near_stop": ", ".join(near_stop_syms) if near_stop_syms else "none",
         },
-    ))
+    ), **holiday_kw)

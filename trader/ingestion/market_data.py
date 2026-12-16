@@ -47,9 +47,9 @@ def fetch_eod_ohlcv(ticker: str, days: int = 30) -> pd.DataFrame:
         return cached
 
     yf_symbol = f"{ticker}.NS"
-    # Request extra buffer to account for weekends/holidays
-    end = datetime.now(tz=IST).date()
-    start = end - timedelta(days=days + 20)
+    # yfinance `end` is exclusive, so add 1 day to include today's EOD bar
+    end = datetime.now(tz=IST).date() + timedelta(days=1)
+    start = end - timedelta(days=days + 21)
 
     try:
         raw = yf.download(
@@ -280,8 +280,9 @@ def fetch_nifty50_index(days: int = 30) -> pd.DataFrame:
     if cached is not None:
         return cached
 
-    end = datetime.now(tz=IST).date()
-    start = end - timedelta(days=days + 20)
+    # yfinance `end` is exclusive, so add 1 day to include today's Nifty 50 bar
+    end = datetime.now(tz=IST).date() + timedelta(days=1)
+    start = end - timedelta(days=days + 21)
 
     try:
         raw = yf.download(

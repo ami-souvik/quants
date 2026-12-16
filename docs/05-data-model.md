@@ -25,12 +25,14 @@ Every table is scoped by `instance_id` (default `'main'`).
 | `lessons` | `weekly_review.py` | Step 0 (`lessons_context`), Review | `id` (`week_start`) | `003_autopilot_v1.sql` |
 | `rule_proposals` | `weekly_review.py`, Dashboard | Review (`/review`) | `id` | `003_autopilot_v1.sql` |
 | `rule_overrides` | Dashboard proposal approval | Step 0 (`get_effective_rules`) | `(instance_id, key)` | `003_autopilot_v1.sql` |
+| `wallet_transactions` | `PaperWallet` (`on_transaction` hook) | Audit / multi-tenant cash history | `tx_id` (`instance_id`) | `004_wallet.sql` |
 
 ## Migrations
 
 1. `supabase/schema.sql` — Base schema + Better Auth tables + full snapshot.
 2. `supabase/migrations/002_precomputed_metrics.sql` — Precomputed `portfolio_metrics` and Nifty columns on `nav_history`.
 3. `supabase/migrations/003_autopilot_v1.sql` — Autopilot v1 tables, `instance_id`, exit tracking on `positions`/`trades`.
+4. `supabase/migrations/004_wallet.sql` — Persistent `wallet_transactions` audit ledger per `instance_id`.
 
 ## Where in code
 - [schema.sql](file:///Users/macbookair/Documents/projects/quants/supabase/schema.sql)
