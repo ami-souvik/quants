@@ -377,3 +377,42 @@ class TestPMSelfConsistency:
         ]
         avg_conf = sum(d.confidence for d in decisions) / len(decisions)
         assert avg_conf < 0.50  # escalation should trigger
+
+
+def test_call_anthropic_uses_output_config_and_skips_thinking_blocks():
+    from types import SimpleNamespace
+    from trader.agents.models import BullBearOutput
+
+    with patch.object(BaseAgent, "__init__", lambda self: None):
+        agent = BaseAgent.__new__(BaseAgent)
+        agent.name = "bull_bear"
+        agent.model = "anthropic/claude-sonnet-5-5"
+        agent._system_prompt = "system prompt"
+        agent.settings = MagicMock(anthropic_api_key="test-key")
+
+    thinking_block = SimpleNamespace(type="thinking", thinking="...")
+    text_block = SimpleNamespace(type="text", text='{"debate_winner":"BULL"}')
+    fake_resp = SimpleNamespace(
+        content=[thinking_block, text_block],
+        usage=SimpleNamespace(
+            input_tokens=100, output_tokens=50,
+            cache_read_input_tokens=0, cache_creation_input_tokens=0,
+        ),
+    )
+
+    mock_client = MagicMock()
+    mock_client.messages.create.return_value = fake_resp
+
+    with patch("anthropic.Anthropic", return_value=mock_client):
+        text, usage = agent._call_anthropic(
+            "analyze TCS", response_model=BullBearOutput
+        )
+
+    assert text == '{"debate_winner":"BULL"}'
+    assert usage.model == "claude-sonnet-5-5"
+    kwargs = mock_client.messages.create.call_args.kwargs
+    assert "tool_choice" not in kwargs
+    assert "tools" not in kwargs
+    assert "temperature" not in kwargs
+    assert kwargs["output_config"]["format"]["type"] == "json_schema"
+    assert kwargs["max_tokens"] == 2048

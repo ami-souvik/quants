@@ -14,6 +14,7 @@ from typing import Any
 import pandas as pd
 
 from trader.discovery.calendar import EventCheckResult
+from trader.discovery.universe import get_liquid_universe, get_ticker_meta
 from trader.mock.data import (
     mock_event_check,
     mock_fii_dii,
@@ -35,6 +36,15 @@ class MockRuntime:
     skip_holiday_checks: bool = True
     universe_scan_limit: int = 10
 
+    def prepare_market_bars(self, trade_date: str, **_kwargs) -> None:
+        return None
+
+    def get_split_events(self) -> dict[str, list[Any]]:
+        return {}
+
+    def get_symbol_series(self, symbol: str) -> str:
+        return get_ticker_meta(symbol).series
+
     def preflight_llm(self, settings: Any) -> None:
         logger.info("IS_MOCK=true — using MockRuntime (zero network / LLM calls).")
 
@@ -43,6 +53,25 @@ class MockRuntime:
 
     def fetch_ohlcv_df(self, symbol: str, trade_date: str, days: int = 30) -> pd.DataFrame:
         return mock_ohlcv_df(symbol, trade_date, days=days)
+
+    def fetch_execution_bars(self, symbol: str, trade_date: str, days: int = 30) -> list[dict[str, Any]]:
+        df = self.fetch_ohlcv_df(symbol, trade_date, days=days)
+        if df is None or df.empty:
+            return []
+        sub = df[["date", "open", "high", "low", "close", "volume"]].copy()
+        sub["date"] = sub["date"].astype(str)
+        return sub.to_dict(orient="records")
+
+    def fetch_scan_bars(self, trade_date: str) -> dict[str, list[dict[str, Any]]]:
+        bars_map: dict[str, list[dict[str, Any]]] = {}
+        for meta in get_liquid_universe()[: self.universe_scan_limit]:
+            bars = self.fetch_execution_bars(meta.symbol, trade_date, days=30)
+            if bars:
+                bars_map[meta.symbol] = bars
+        return bars_map
+
+    def fetch_adjusted_df(self, symbol: str, trade_date: str, days: int = 300) -> pd.DataFrame:
+        return self.fetch_ohlcv_df(symbol, trade_date, days=min(days, 30))
 
     def fetch_nifty_df(self, trade_date: str, days: int = 30) -> pd.DataFrame | None:
         return mock_nifty50_df(trade_date, days=days)
@@ -59,7 +88,7 @@ class MockRuntime:
     def check_events(self, symbol: str, trade_date: str, window_days: int) -> EventCheckResult:
         return mock_event_check(symbol)
 
-    def check_restriction(self, symbol: str, trade_date: str) -> str:
+    def check_restriction(self, symbol: str, trade_date: str, *, include_series: bool = False) -> str:
         return "CLEAR"
 
     def build_graph(self, ledger: Any, daily_cost_ref: list[float], trade_date: str) -> MockTickerGraph:

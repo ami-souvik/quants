@@ -6,7 +6,6 @@ Makes no new trading decisions. Skips NSE holidays.
 """
 from __future__ import annotations
 
-from trader.main import settings
 import logging
 import os
 import sys

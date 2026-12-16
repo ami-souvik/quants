@@ -93,6 +93,8 @@ def run_decide_step(
             daily_llm_cost_usd=daily_llm_cost_usd,
         )
         rest_status = restriction_status_fn(ticker)
+        if cand.series.upper() == "BE":
+            rest_status = "RESTRICTED"
         ev_check = event_check_fn(ticker)
         recently_stopped = ticker in stopped_out_dates
 

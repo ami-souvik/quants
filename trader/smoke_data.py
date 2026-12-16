@@ -67,24 +67,57 @@ def check_http_json(url: str, params: dict | None = None) -> tuple[bool, str, st
 
 
 def check_fii_dii() -> tuple[bool, str, str]:
-    ok, status, detail = check_http_json("https://www.nseindia.com/api/fiidiiTradeReact")
-    if ok:
-        return ok, status, detail
-    try:
-        from nselib.capital_market.capital_market_data import fii_dii_trading_activity
+    from trader.nse import get_nse_client
 
-        df = fii_dii_trading_activity()
-        if df is not None and not df.empty:
-            return True, status, f"nselib fallback {len(df)} rows (direct HTTP {status})"
-        return False, status, f"direct={detail}; nselib empty"
+    try:
+        rows = get_nse_client().fetch_fii_dii()
+        if rows:
+            return True, "200", f"json len={len(rows)}"
+        return False, "200", "empty response"
     except Exception as exc:
-        return False, status, f"direct={detail}; nselib={str(exc)[:80]}"
+        return False, "ERR", str(exc)[:120]
+
+
+def check_bhavcopy() -> tuple[bool, str, str]:
+    from trader.discovery.calendar import prev_trading_day
+    from trader.ingestion.bhavcopy import parse_bhavcopy_csv
+    from trader.nse import BhavcopyBlockedError, get_nse_client
+
+    client = get_nse_client()
+    probe_date = prev_trading_day(date.today())
+    for _ in range(5):
+        try:
+            fetched = client.fetch_bhavcopy_csv(probe_date)
+            if fetched is not None:
+                raw_bytes, sha = fetched
+                rows, univ_cnt = parse_bhavcopy_csv(raw_bytes, probe_date)
+                return True, "200", f"{probe_date.isoformat()} rows={len(rows)} univ={univ_cnt} sha={sha[:8]}"
+            probe_date = prev_trading_day(probe_date)
+        except BhavcopyBlockedError as exc:
+            return False, "403", str(exc)[:120]
+        except Exception as exc:
+            return False, "ERR", str(exc)[:120]
+    return False, "404", "no bhavcopy published in last 5 trading days"
+
+
+def check_nse_endpoint(label: str, fn) -> tuple[bool, str, str]:
+    try:
+        data = fn()
+        size = len(data) if hasattr(data, "__len__") else 0
+        if size > 0:
+            return True, "200", f"len={size}"
+        return False, "200", "empty response"
+    except Exception as exc:
+        return False, "ERR", str(exc)[:120]
 
 
 def main() -> int:
+    from trader.nse import get_nse_client
+
     today = date.today()
     from_d = (today - timedelta(days=7)).strftime("%d-%m-%Y")
     to_d = (today + timedelta(days=7)).strftime("%d-%m-%Y")
+    nse = get_nse_client()
 
     checks = [
         ("yfinance_price", check_yfinance),
@@ -105,20 +138,11 @@ def main() -> int:
             lambda: check_http_rss("https://www.business-standard.com/rss/markets-106.rss"),
         ),
         ("fii_dii", check_fii_dii),
-        (
-            "nse_corporate_actions",
-            lambda: check_http_json(
-                "https://www.nseindia.com/api/corporates-corporateActions",
-                params={"index": "equities", "from_date": from_d, "to_date": to_d},
-            ),
-        ),
-        (
-            "nse_holidays",
-            lambda: check_http_json(
-                "https://www.nseindia.com/api/holiday-master",
-                params={"type": "trading"},
-            ),
-        ),
+        ("nse_corporate_actions", lambda: check_nse_endpoint("corporate_actions", lambda: nse.fetch_corporate_actions(from_d, to_d))),
+        ("nse_holidays", lambda: check_nse_endpoint("holidays", nse.fetch_trading_holidays)),
+        ("nse_asm", lambda: check_nse_endpoint("asm", nse.fetch_asm_symbols)),
+        ("nse_gsm", lambda: check_nse_endpoint("gsm", nse.fetch_gsm_symbols)),
+        ("nse_bhavcopy", check_bhavcopy),
     ]
 
     any_failed = False

@@ -10,9 +10,7 @@ from __future__ import annotations
 import logging
 from typing import Literal
 
-import httpx
-
-from trader.config.settings import get_settings
+from trader.nse import get_nse_client
 
 logger = logging.getLogger(__name__)
 
@@ -23,36 +21,18 @@ _DAILY_CACHE: dict[str, set[str] | None] = {}
 
 def _fetch_nse_surveillance_set() -> set[str] | None:
     """
-    Attempt to fetch NSE ASM/GSM surveillance symbols.
+    Attempt to fetch NSE ASM/GSM surveillance symbols via NSEClient.
     Returns a set of restricted uppercase symbols, or None if unreachable.
     """
-    headers = {
-        "User-Agent": "Mozilla/5.0",
-        "Accept": "application/json",
-        "Referer": "https://www.nseindia.com/",
-    }
+    client = get_nse_client()
     restricted: set[str] = set()
-    urls = [
-        "https://www.nseindia.com/api/report-asm?index=equities",
-        "https://www.nseindia.com/api/report-gsm?index=equities",
-    ]
     any_ok = False
-    try:
-        with httpx.Client(timeout=5.0, headers=headers, follow_redirects=True) as client:
-            for url in urls:
-                resp = client.get(url)
-                if resp.status_code == 200:
-                    any_ok = True
-                    data = resp.json()
-                    rows = data.get("data", []) if isinstance(data, dict) else []
-                    for row in rows:
-                        sym = str(row.get("symbol", "")).strip().upper()
-                        if sym:
-                            restricted.add(sym)
-    except Exception as exc:
-        logger.warning("[restrictions] NSE ASM/GSM fetch failed: %s", exc)
-        return None
-
+    for fetcher in (client.fetch_asm_symbols, client.fetch_gsm_symbols):
+        try:
+            restricted |= fetcher()
+            any_ok = True
+        except Exception as exc:
+            logger.warning("[restrictions] NSE surveillance fetch failed: %s", exc)
     return restricted if any_ok else None
 
 
@@ -61,11 +41,16 @@ def check_restriction_status(
     trade_date: str,
     *,
     fetch_fn=_fetch_nse_surveillance_set,
+    series: str = "",
 ) -> RestrictionStatus:
     """
     Return 'RESTRICTED', 'CLEAR', or 'UNKNOWN' for `symbol` on `trade_date`.
-    UNKNOWN fails closed for new entries (G3) without force-selling holdings.
+    - BE (Trade-to-Trade) series is always entry-restricted ('RESTRICTED').
+    - UNKNOWN fails closed for new entries (G3) without force-selling holdings.
     """
+    if series.strip().upper() == "BE":
+        return "RESTRICTED"
+
     sym = symbol.strip().upper()
     if trade_date not in _DAILY_CACHE:
         _DAILY_CACHE[trade_date] = fetch_fn()

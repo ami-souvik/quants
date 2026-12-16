@@ -1,6 +1,6 @@
 """
-Purpose: Step 4 — discover candidates and run the LangGraph research + scorecard pipeline.
-Reads: nse500.csv universe bars, RSS news, corporate actions, FII/DII flows, LLM budget.
+Purpose: Step 4 — discover candidates across the universe and run the LangGraph research + scorecard pipeline.
+Reads: bhavcopy_bars (NIFTY 500 equity 21-day window) or fallback bars, RSS news, corporate actions, FII/DII flows, LLM budget.
 Writes: decisions (via graph persist_postgres node).
 Emits: none.
 Called by: trader/orchestration/runner.py
@@ -47,22 +47,30 @@ def run_research_step(
     fetch_news_fn: Callable[[str, str], list[dict[str, Any]]],
     fetch_corp_actions_fn: Callable[[str], list[dict[str, Any]]],
     restriction_status_fn: Callable[[str], str],
+    fetch_scan_bars_fn: Callable[[], dict[str, list[dict[str, Any]]]] | None = None,
 ) -> ResearchStepResult:
     """
-    Scan candidates from the liquid NSE universe and run the research graph per candidate.
+    Scan all liquid NSE universe candidates (full NIFTY 500 from Bhavcopy when available)
+    and run the LangGraph research pipeline for up to `max_candidates` winners.
     Stops researching new candidates if daily LLM budget is exhausted (G14).
     """
     res = ResearchStepResult()
 
-    universe_bars: dict[str, list[dict[str, Any]]] = {}
-    for meta in get_liquid_universe()[:30]:
-        try:
-            bars = fetch_bars_fn(meta.symbol)
+    if fetch_scan_bars_fn is not None:
+        universe_bars = fetch_scan_bars_fn()
+        for sym, bars in universe_bars.items():
             if bars:
-                universe_bars[meta.symbol] = bars
-                res.current_prices[meta.symbol] = float(bars[-1]["close"])
-        except Exception:
-            continue
+                res.current_prices[sym] = float(bars[-1]["close"])
+    else:
+        universe_bars = {}
+        for meta in get_liquid_universe():
+            try:
+                bars = fetch_bars_fn(meta.symbol)
+                if bars:
+                    universe_bars[meta.symbol] = bars
+                    res.current_prices[meta.symbol] = float(bars[-1]["close"])
+            except Exception:
+                continue
 
     fii_net = float(fii_dii.get("fii_net_buy_cr", 0.0)) + float(fii_dii.get("dii_net_buy_cr", 0.0))
     candidates = scan_candidates(

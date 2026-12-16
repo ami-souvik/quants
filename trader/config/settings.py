@@ -131,6 +131,12 @@ class Settings(BaseSettings):
     # Optional trade date override (yyyy-mm-dd) for backfill / manual runs
     trade_date: str = Field(default="")
 
+    # NSE Bhavcopy market-bar store (Option A)
+    bhavcopy_enabled: bool = Field(default=True)
+    bhavcopy_lookback_days: int = Field(default=300)
+    bhavcopy_poll_attempts: int = Field(default=1)
+    bhavcopy_poll_interval_seconds: float = Field(default=0.0)
+
     # Schema retry behaviour
     agent_schema_retry_enabled: bool = Field(default=True)
 
