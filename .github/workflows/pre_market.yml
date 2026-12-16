@@ -33,6 +33,19 @@ jobs:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+
+          # 1. Extraction & classification (keep cheap & fast)
+          AGENT_MODEL_NEWS_SENTIMENT: ${{ secrets.AGENT_MODEL_NEWS_SENTIMENT }}
+          AGENT_MODEL_TECHNICAL: ${{ secrets.AGENT_MODEL_TECHNICAL }}
+
+          # 2. High-reasoning synthesis, scoring & decision gates
+          AGENT_MODEL_FUNDAMENTALS: ${{ secrets.AGENT_MODEL_FUNDAMENTALS }}
+          AGENT_MODEL_BULL_BEAR: ${{ secrets.AGENT_MODEL_BULL_BEAR }}
+          AGENT_MODEL_PORTFOLIO_MANAGER: ${{ secrets.AGENT_MODEL_PORTFOLIO_MANAGER }}
+
+          # 3. Tie-breaker when PM confidence < 0.50 (rarely triggers)
+          AGENT_MODEL_PORTFOLIO_MANAGER_ESCALATION: ${{ secrets.AGENT_MODEL_PORTFOLIO_MANAGER_ESCALATION }}
+
           PAPER_TRADING_MODE: "true"
           ENVIRONMENT: "production"
         run: uv run python -m trader.pre_market
