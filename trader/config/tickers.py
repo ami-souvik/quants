@@ -17,7 +17,7 @@ class Ticker:
 
     @property
     def nse_symbol(self) -> str:
-        """NSE symbol as used in jugaad-data / nselib queries."""
+        """NSE symbol as used in NSE API queries."""
         return self.symbol
 
 

@@ -14,6 +14,7 @@
 | `trader/alerts` | Deterministic Slack Block Kit formatter, dedupe, roll-up | `build_message`, `send`, `send_batch`, `send_test_message` | `test_alerts_and_drills.py` |
 | `trader/storage` | Supabase/Postgres persistence & daily report builder | `postgres.*`, `build_report`, `persist_report` | `test_postgres_storage.py` |
 | `trader/ingestion` | yfinance OHLCV, RSS news, FII/DII flows, corporate actions, ASM/GSM restrictions | `fetch_eod_ohlcv`, `fetch_news_for_ticker`, `check_restriction_status` | `test_ingestion.py`, `test_runner_e2e.py` |
+| `trader/nse` | Resilient NSE India HTTP client with cookie warm-up, timeouts, and retries | `NSEClient`, `get_nse_client` | `test_nse_client.py` |
 | `trader/metrics` | Sharpe, Sortino, drawdown, Nifty 50 TRI benchmark | `calculate_sharpe`, `compute_nifty_tri_benchmark` | `test_ledger.py` |
 | `trader/review` | Weekly closed-trade stats, advisory lessons, whitelisted rule proposals | `compute_review_stats`, `generate_structured_lessons`, `generate_rule_proposals` | `test_review_and_isolation.py` |
 | `trader/config` | Env settings, profile/effective rules, NSE 500 CSV | `get_settings`, `get_effective_rules`, `nse500.csv` | `test_engine_ws1_ws2_ws3.py` |

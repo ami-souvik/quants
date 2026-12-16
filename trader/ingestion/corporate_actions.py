@@ -6,19 +6,16 @@ for the next/recent 7 days to surface results-season risk in agents.
 """
 from __future__ import annotations
 
-import json
 import logging
 from datetime import date, timedelta
-from .cache import Cache
 
-import httpx
+from trader.nse import get_nse_client
+from .cache import Cache
 
 logger = logging.getLogger(__name__)
 
 _CACHE_TTL = 6 * 3600  # 6 hours — corporate calendars update infrequently
 C = Cache(_CACHE_TTL)
-
-_NSE_CORP_ACTIONS_URL = "https://www.nseindia.com/api/corporates-corporateActions"
 
 
 def fetch_corporate_actions(ticker: str, days_window: int = 7) -> list[dict]:
@@ -37,20 +34,8 @@ def fetch_corporate_actions(ticker: str, days_window: int = 7) -> list[dict]:
     from_date = (today - timedelta(days=days_window)).strftime("%d-%m-%Y")
     to_date   = (today + timedelta(days=days_window)).strftime("%d-%m-%Y")
 
-    headers = {
-        "User-Agent": "Mozilla/5.0",
-        "Accept": "application/json",
-        "Referer": "https://www.nseindia.com/",
-    }
-
     try:
-        with httpx.Client(follow_redirects=True, timeout=20.0, headers=headers) as client:
-            resp = client.get(
-                _NSE_CORP_ACTIONS_URL,
-                params={"index": "equities", "from_date": from_date, "to_date": to_date},
-            )
-            resp.raise_for_status()
-            data = resp.json()
+        data = get_nse_client().fetch_corporate_actions(from_date, to_date)
     except Exception as e:
         logger.warning("Corporate actions fetch failed for %s: %s", ticker, e)
         return []

@@ -10,9 +10,7 @@ from __future__ import annotations
 import logging
 from typing import Literal
 
-import httpx
-
-from trader.config.settings import get_settings
+from trader.nse import get_nse_client
 
 logger = logging.getLogger(__name__)
 
@@ -23,36 +21,18 @@ _DAILY_CACHE: dict[str, set[str] | None] = {}
 
 def _fetch_nse_surveillance_set() -> set[str] | None:
     """
-    Attempt to fetch NSE ASM/GSM surveillance symbols.
+    Attempt to fetch NSE ASM/GSM surveillance symbols via NSEClient.
     Returns a set of restricted uppercase symbols, or None if unreachable.
     """
-    headers = {
-        "User-Agent": "Mozilla/5.0",
-        "Accept": "application/json",
-        "Referer": "https://www.nseindia.com/",
-    }
+    client = get_nse_client()
     restricted: set[str] = set()
-    urls = [
-        "https://www.nseindia.com/api/report-asm?index=equities",
-        "https://www.nseindia.com/api/report-gsm?index=equities",
-    ]
     any_ok = False
-    try:
-        with httpx.Client(timeout=5.0, headers=headers, follow_redirects=True) as client:
-            for url in urls:
-                resp = client.get(url)
-                if resp.status_code == 200:
-                    any_ok = True
-                    data = resp.json()
-                    rows = data.get("data", []) if isinstance(data, dict) else []
-                    for row in rows:
-                        sym = str(row.get("symbol", "")).strip().upper()
-                        if sym:
-                            restricted.add(sym)
-    except Exception as exc:
-        logger.warning("[restrictions] NSE ASM/GSM fetch failed: %s", exc)
-        return None
-
+    for fetcher in (client.fetch_asm_symbols, client.fetch_gsm_symbols):
+        try:
+            restricted |= fetcher()
+            any_ok = True
+        except Exception as exc:
+            logger.warning("[restrictions] NSE surveillance fetch failed: %s", exc)
     return restricted if any_ok else None
 
 

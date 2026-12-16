@@ -333,13 +333,12 @@ class TestDeduplicateArticles:
 
 class TestFiiDiiFlows:
     def test_fallback_returns_valid_structure(self):
-        """When all sources fail, fetch_fii_dii_flows returns a valid dict with zero values."""
-        from trader.ingestion.fii_dii import fetch_fii_dii_flows
-        from trader.ingestion.cache import Cache
+        """When NSE direct fails, fetch_fii_dii_flows returns a valid dict with zero values."""
         from datetime import date
+        from trader.ingestion.cache import Cache
+        from trader.ingestion.fii_dii import fetch_fii_dii_flows
 
-        with patch("trader.ingestion.fii_dii._try_nselib", return_value=None), \
-             patch("trader.ingestion.fii_dii._try_nse_direct", return_value=None), \
+        with patch("trader.ingestion.fii_dii._try_nse_direct", return_value=None), \
              patch.object(Cache, "_get", return_value=None), \
              patch.object(Cache, "_set"):
             result = fetch_fii_dii_flows(date(2026, 5, 26))
@@ -350,37 +349,69 @@ class TestFiiDiiFlows:
         assert "source" in result
         assert isinstance(result["fii_net_buy_cr"], float)
         assert isinstance(result["dii_net_buy_cr"], float)
+        assert result["source"] == "unavailable"
 
     def test_cache_hit_returns_cached(self):
-        """Cached value is returned without hitting any API."""
-        from trader.ingestion.fii_dii import fetch_fii_dii_flows
-        from trader.ingestion.cache import Cache
+        """Cached value is returned without hitting NSE API."""
         from datetime import date
+        from trader.ingestion.cache import Cache
+        from trader.ingestion.fii_dii import fetch_fii_dii_flows
 
         cached = {"fii_net_buy_cr": 450.0, "dii_net_buy_cr": -120.0, "date": "2026-05-26", "source": "nse_api"}
 
         with patch.object(Cache, "_get", return_value=cached), \
-             patch("trader.ingestion.fii_dii._try_nselib") as mock_nselib:
-            result = fetch_fii_dii_flows(date(2026, 5, 26))
-
-        assert result == cached
-        mock_nselib.assert_not_called()
-
-    def test_nselib_result_used_when_available(self):
-        from trader.ingestion.fii_dii import fetch_fii_dii_flows
-        from trader.ingestion.cache import Cache
-        from datetime import date
-
-        nselib_result = {"fii_net_buy_cr": 300.0, "dii_net_buy_cr": 50.0, "date": "2026-05-26", "source": "nselib"}
-
-        with patch.object(Cache, "_get", return_value=None), \
-             patch.object(Cache, "_set"), \
-             patch("trader.ingestion.fii_dii._try_nselib", return_value=nselib_result) as mock_ns, \
              patch("trader.ingestion.fii_dii._try_nse_direct") as mock_nse:
             result = fetch_fii_dii_flows(date(2026, 5, 26))
 
-        assert result["source"] == "nselib"
-        mock_nse.assert_not_called()  # nse_direct not called when nselib succeeds
+        assert result == cached
+        mock_nse.assert_not_called()
+
+    def test_nse_two_row_category_payload_exact_date(self):
+        """Parses NSE's real two-row category + netValue payload for the requested trade date."""
+        from datetime import date
+        from trader.ingestion.cache import Cache
+        from trader.ingestion.fii_dii import fetch_fii_dii_flows
+
+        payload = [
+            {"buyValue": "16890.94", "category": "DII", "date": "16-Dec-2026", "netValue": "-426.36", "sellValue": "17317.3"},
+            {"buyValue": "15165.96", "category": "FII/FPI", "date": "16-Dec-2026", "netValue": "1984.41", "sellValue": "13181.55"},
+        ]
+
+        mock_client = MagicMock()
+        mock_client.fetch_fii_dii.return_value = payload
+
+        with patch.object(Cache, "_get", return_value=None), \
+             patch.object(Cache, "_set"), \
+             patch("trader.ingestion.fii_dii.get_nse_client", return_value=mock_client):
+            result = fetch_fii_dii_flows(date(2026, 12, 16))
+
+        assert result["fii_net_buy_cr"] == pytest.approx(1984.41)
+        assert result["dii_net_buy_cr"] == pytest.approx(-426.36)
+        assert result["date"] == "2026-12-16"
+        assert result["source"] == "nse_api"
+
+    def test_nse_two_row_category_payload_latest_fallback(self):
+        """Falls back to latest available NSE date when requested date is absent."""
+        from datetime import date
+        from trader.ingestion.cache import Cache
+        from trader.ingestion.fii_dii import fetch_fii_dii_flows
+
+        payload = [
+            {"category": "DII", "date": "15-Dec-2026", "netValue": "512.10"},
+            {"category": "FII/FPI", "date": "15-Dec-2026", "netValue": "-120.50"},
+        ]
+
+        mock_client = MagicMock()
+        mock_client.fetch_fii_dii.return_value = payload
+
+        with patch.object(Cache, "_get", return_value=None), \
+             patch.object(Cache, "_set"), \
+             patch("trader.ingestion.fii_dii.get_nse_client", return_value=mock_client):
+            result = fetch_fii_dii_flows(date(2026, 12, 16))
+
+        assert result["fii_net_buy_cr"] == pytest.approx(-120.50)
+        assert result["dii_net_buy_cr"] == pytest.approx(512.10)
+        assert result["source"] == "nse_api_latest"
 
 
 # ─── Integration smoke test (no network) ─────────────────────────────────────

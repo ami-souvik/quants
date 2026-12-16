@@ -67,18 +67,15 @@ def check_http_json(url: str, params: dict | None = None) -> tuple[bool, str, st
 
 
 def check_fii_dii() -> tuple[bool, str, str]:
-    ok, status, detail = check_http_json("https://www.nseindia.com/api/fiidiiTradeReact")
-    if ok:
-        return ok, status, detail
-    try:
-        from nselib.capital_market.capital_market_data import fii_dii_trading_activity
+    from trader.nse import get_nse_client
 
-        df = fii_dii_trading_activity()
-        if df is not None and not df.empty:
-            return True, status, f"nselib fallback {len(df)} rows (direct HTTP {status})"
-        return False, status, f"direct={detail}; nselib empty"
+    try:
+        rows = get_nse_client().fetch_fii_dii()
+        if rows:
+            return True, "200", f"json len={len(rows)}"
+        return False, "200", "empty response"
     except Exception as exc:
-        return False, status, f"direct={detail}; nselib={str(exc)[:80]}"
+        return False, "ERR", str(exc)[:120]
 
 
 def main() -> int:
