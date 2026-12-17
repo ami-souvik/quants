@@ -17,6 +17,7 @@ import io
 import logging
 import math
 import time
+import zipfile
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 from typing import Any, Callable
@@ -45,6 +46,17 @@ REQUIRED_BHAVCOPY_COLUMNS = frozenset({
 
 ALLOWED_SERIES = frozenset({"EQ", "BE"})
 SPLIT_THRESHOLD = 0.03
+
+REQUIRED_UDIFF_COLUMNS = frozenset({
+    "TckrSymb",
+    "SctySrs",
+    "PrvsClsgPric",
+    "OpnPric",
+    "HghPric",
+    "LwPric",
+    "ClsPric",
+    "TtlTradgVol",
+})
 
 
 @dataclass
@@ -170,6 +182,117 @@ def parse_bhavcopy_csv(
             "turnover_lacs": _to_float_or_none(_cell(raw_row, "TURNOVER_LACS")),
             "deliv_qty": _to_int_or_none(_cell(raw_row, "DELIV_QTY")),
             "deliv_pct": _to_float_or_none(_cell(raw_row, "DELIV_PER")),
+        })
+
+    return parsed_rows, len(present_in_universe)
+
+
+def parse_mto_delivery(raw_bytes: bytes) -> dict[tuple[str, str], tuple[int | None, float | None]]:
+    """
+    Parse NSE `MTO_{ddmmyyyy}.DAT` delivery positions file.
+    Record Type 20 lines have: `20,<SrNo>,<Symbol>,<Series>,<QtyTraded>,<DelivQty>,<DelivPct>`.
+    Returns mapping `{(SYMBOL, SERIES): (deliv_qty, deliv_pct)}`.
+    """
+    text = raw_bytes.decode("utf-8-sig", errors="replace")
+    result: dict[tuple[str, str], tuple[int | None, float | None]] = {}
+    for line in text.splitlines():
+        parts = [p.strip() for p in line.split(",")]
+        if len(parts) >= 7 and parts[0] == "20":
+            sym = parts[2].upper()
+            series = parts[3].upper()
+            if sym and series in ALLOWED_SERIES:
+                result[(sym, series)] = (
+                    _to_int_or_none(parts[5]),
+                    _to_float_or_none(parts[6]),
+                )
+    return result
+
+
+def parse_udiff_bhavcopy_zip(
+    zip_bytes: bytes,
+    trade_date: date,
+    *,
+    delivery_map: dict[tuple[str, str], tuple[int | None, float | None]] | None = None,
+    universe_symbols: set[str] | None = None,
+    keep_symbols: set[str] | None = None,
+) -> tuple[list[dict[str, Any]], int]:
+    """
+    Parse NSE UDiFF Common Bhavcopy ZIP (`BhavCopy_NSE_CM_0_0_0_{yyyymmdd}_F_0000.csv.zip`)
+    and optionally join delivery data from `MTO_{ddmmyyyy}.DAT`.
+    Raises ValueError loudly on schema mismatch.
+    """
+    with zipfile.ZipFile(io.BytesIO(zip_bytes)) as zf:
+        csv_names = [n for n in zf.namelist() if n.lower().endswith(".csv")]
+        if not csv_names:
+            raise ValueError("UDiFF bhavcopy ZIP contains no CSV file")
+        text = zf.read(csv_names[0]).decode("utf-8-sig", errors="replace")
+
+    reader = csv.reader(io.StringIO(text))
+    try:
+        raw_headers = next(reader)
+    except StopIteration as exc:
+        raise ValueError("Empty UDiFF bhavcopy CSV") from exc
+
+    headers = [h.strip() for h in raw_headers]
+    missing = REQUIRED_UDIFF_COLUMNS - set(headers)
+    if missing:
+        raise ValueError(f"UDiFF bhavcopy schema mismatch — missing columns: {sorted(missing)}")
+
+    idx = {name: i for i, name in enumerate(headers)}
+    universe = universe_symbols if universe_symbols is not None else get_equity_symbol_set()
+    deliv = delivery_map or {}
+    date_iso = trade_date.isoformat()
+
+    def _cell(row: list[str], col: str) -> str:
+        pos = idx.get(col)
+        if pos is None or pos >= len(row):
+            return ""
+        return row[pos].strip()
+
+    parsed_rows: list[dict[str, Any]] = []
+    present_in_universe: set[str] = set()
+
+    for raw_row in reader:
+        if not raw_row:
+            continue
+        sym = _cell(raw_row, "TckrSymb").upper()
+        series = _cell(raw_row, "SctySrs").upper()
+        if not sym or series not in ALLOWED_SERIES:
+            continue
+
+        open_p = _to_float_or_none(_cell(raw_row, "OpnPric"))
+        high_p = _to_float_or_none(_cell(raw_row, "HghPric"))
+        low_p = _to_float_or_none(_cell(raw_row, "LwPric"))
+        close_p = _to_float_or_none(_cell(raw_row, "ClsPric"))
+        if open_p is None or high_p is None or low_p is None or close_p is None:
+            continue
+
+        if sym in universe:
+            present_in_universe.add(sym)
+
+        if keep_symbols is not None and sym not in keep_symbols:
+            continue
+
+        trf_val = _to_float_or_none(_cell(raw_row, "TtlTrfVal"))
+        turnover_lacs = round(trf_val / 1e5, 4) if trf_val is not None else None
+        deliv_qty, deliv_pct = deliv.get((sym, series), (None, None))
+
+        parsed_rows.append({
+            "trade_date": date_iso,
+            "symbol": sym,
+            "series": series,
+            "isin": _cell(raw_row, "ISIN").upper(),
+            "prev_close": _to_float_or_none(_cell(raw_row, "PrvsClsgPric")),
+            "open": open_p,
+            "high": high_p,
+            "low": low_p,
+            "close": close_p,
+            "last_price": _to_float_or_none(_cell(raw_row, "LastPric")),
+            "avg_price": None,
+            "volume": _to_int_or_none(_cell(raw_row, "TtlTradgVol")) or 0,
+            "turnover_lacs": turnover_lacs,
+            "deliv_qty": deliv_qty,
+            "deliv_pct": deliv_pct,
         })
 
     return parsed_rows, len(present_in_universe)
@@ -361,6 +484,76 @@ def fetch_yfinance_day_fallback(
     return rows
 
 
+def _fetch_complete_day_bhavcopy(
+    target_dt: date,
+    *,
+    client: NSEClient,
+    shared_http: Any,
+    equity_syms: set[str],
+    keep_syms: set[str],
+    min_required: int,
+) -> tuple[list[dict[str, Any]], int, str, str, int | None]:
+    """
+    Fetch and parse one trading day's Bhavcopy with automatic UDiFF + MTO fallback
+    when `sec_bhavdata_full` is 404 or truncated/shrunk (< min_required coverage).
+
+    Returns `(rows, univ_cnt, sha, source, last_partial_cov)`.
+    `rows` is non-empty only when `univ_cnt >= min_required`.
+    """
+    kw = {"client": shared_http} if shared_http is not None else {}
+    last_partial_cov: int | None = None
+
+    fetched_full = client.fetch_bhavcopy_csv(target_dt, **kw)
+    if fetched_full is not None:
+        raw_bytes, sha = fetched_full
+        rows, univ_cnt = parse_bhavcopy_csv(
+            raw_bytes, target_dt, universe_symbols=equity_syms, keep_symbols=keep_syms
+        )
+        if univ_cnt >= min_required:
+            return rows, univ_cnt, sha, "nse_bhavcopy", None
+        last_partial_cov = univ_cnt
+        logger.warning(
+            "[bhavcopy] sec_bhavdata_full incomplete for %s (%d/%d < %d) — trying UDiFF Common Bhavcopy",
+            target_dt.isoformat(), univ_cnt, len(equity_syms), min_required,
+        )
+
+    fetch_udiff = getattr(client, "fetch_udiff_bhavcopy_zip", None)
+    if callable(fetch_udiff):
+        fetched_zip = fetch_udiff(target_dt, **kw)
+        if isinstance(fetched_zip, tuple) and len(fetched_zip) == 2:
+            zip_bytes, sha = fetched_zip
+            deliv_map: dict[tuple[str, str], tuple[int | None, float | None]] = {}
+            fetch_mto = getattr(client, "fetch_mto_delivery_dat", None)
+            if callable(fetch_mto):
+                try:
+                    mto_res = fetch_mto(target_dt, **kw)
+                    if isinstance(mto_res, tuple) and len(mto_res) == 2:
+                        deliv_map = parse_mto_delivery(mto_res[0])
+                except Exception as exc:
+                    logger.debug("[bhavcopy] MTO delivery fetch failed for %s (continuing): %s", target_dt, exc)
+
+            rows, univ_cnt = parse_udiff_bhavcopy_zip(
+                zip_bytes,
+                target_dt,
+                delivery_map=deliv_map,
+                universe_symbols=equity_syms,
+                keep_symbols=keep_syms,
+            )
+            if univ_cnt >= min_required:
+                logger.info(
+                    "[bhavcopy] Using UDiFF Common Bhavcopy for %s (%d/%d symbols, mto_deliv=%d)",
+                    target_dt.isoformat(), univ_cnt, len(equity_syms), len(deliv_map),
+                )
+                return rows, univ_cnt, sha, "nse_udiff_bhavcopy", None
+            last_partial_cov = max(last_partial_cov or 0, univ_cnt)
+            logger.warning(
+                "[bhavcopy] UDiFF Bhavcopy also incomplete for %s (%d/%d < %d)",
+                target_dt.isoformat(), univ_cnt, len(equity_syms), min_required,
+            )
+
+    return [], 0, "", "", last_partial_cov
+
+
 def sync_bhavcopy_history(
     target_date: str,
     *,
@@ -437,10 +630,13 @@ def sync_bhavcopy_history(
         total_cand = len(candidate_dates)
         for idx_d, d in enumerate(candidate_dates, start=1):
             try:
-                fetched = (
-                    client.fetch_bhavcopy_csv(d, client=shared_http)
-                    if shared_http is not None
-                    else client.fetch_bhavcopy_csv(d)
+                rows, univ_cnt, sha, source, _ = _fetch_complete_day_bhavcopy(
+                    d,
+                    client=client,
+                    shared_http=shared_http,
+                    equity_syms=equity_syms,
+                    keep_syms=keep_syms,
+                    min_required=min_required,
                 )
             except BhavcopyBlockedError as exc:
                 logger.warning("[bhavcopy] Historical backfill blocked on %s: %s", d.isoformat(), exc)
@@ -449,16 +645,11 @@ def sync_bhavcopy_history(
             except Exception as exc:
                 logger.warning("[bhavcopy] Historical fetch failed on %s: %s", d.isoformat(), exc)
                 continue
-            if fetched is not None:
-                raw_bytes, sha = fetched
-                rows, univ_cnt = parse_bhavcopy_csv(
-                    raw_bytes, d, universe_symbols=equity_syms, keep_symbols=keep_syms
+            if rows:
+                db.upsert_bhavcopy_bars(
+                    d.isoformat(), rows, file_sha256=sha, universe_count=univ_cnt, source=source
                 )
-                if rows:
-                    db.upsert_bhavcopy_bars(
-                        d.isoformat(), rows, file_sha256=sha, universe_count=univ_cnt, source="nse_bhavcopy"
-                    )
-                    res.backfilled_dates.append(d.isoformat())
+                res.backfilled_dates.append(d.isoformat())
             if idx_d % 10 == 0 or idx_d == total_cand:
                 logger.info(
                     "[bhavcopy] Backfill progress: %d/%d checked (%d ingested, latest=%s)",
@@ -475,17 +666,28 @@ def sync_bhavcopy_history(
             res.universe_coverage = int(ingest_info.get("universe_count", 0))
             return res
 
-        # Download target_date Bhavcopy (always attempted even if holiday calendar says holiday)
-        fetched_today: tuple[bytes, str] | None = None
+        # Download target_date Bhavcopy (always attempted even if holiday calendar says holiday).
+        # Retries across poll_attempts on BOTH 404 (not published) AND truncated/partial files.
+        today_rows: list[dict[str, Any]] = []
+        today_cov = 0
+        today_sha = ""
+        today_source = "nse_bhavcopy"
+        last_partial_cov: int | None = None
         blocked_today = False
         for attempt in range(max(1, poll_attempts)):
             try:
-                fetched_today = (
-                    client.fetch_bhavcopy_csv(target_dt, client=shared_http)
-                    if shared_http is not None
-                    else client.fetch_bhavcopy_csv(target_dt)
+                rows, univ_cnt, sha, source, partial_cov = _fetch_complete_day_bhavcopy(
+                    target_dt,
+                    client=client,
+                    shared_http=shared_http,
+                    equity_syms=equity_syms,
+                    keep_syms=keep_syms,
+                    min_required=min_required,
                 )
-                if fetched_today is not None:
+                if partial_cov is not None:
+                    last_partial_cov = partial_cov
+                if rows:
+                    today_rows, today_cov, today_sha, today_source = rows, univ_cnt, sha, source
                     break
             except BhavcopyBlockedError as exc:
                 logger.warning("[bhavcopy] Blocked on %s: %s", target_date, exc)
@@ -500,22 +702,19 @@ def sync_bhavcopy_history(
         if shared_http is not None:
             shared_http.close()
 
-    if fetched_today is not None:
-        raw_bytes, sha = fetched_today
-        rows, univ_cnt = parse_bhavcopy_csv(
-            raw_bytes, target_dt, universe_symbols=equity_syms, keep_symbols=keep_syms
-        )
-        res.file_sha256 = sha
-        res.universe_coverage = univ_cnt
-        if univ_cnt < min_required:
-            res.ready = False
-            res.stale_reason = f"Shrunk Bhavcopy universe coverage for {target_date}: {univ_cnt}/{len(equity_syms)} (<{min_required})"
-            logger.error("[bhavcopy] %s", res.stale_reason)
-            return res
+    if today_rows:
+        res.file_sha256 = today_sha
+        res.universe_coverage = today_cov
         db.upsert_bhavcopy_bars(
-            target_date, rows, file_sha256=sha, universe_count=univ_cnt, source="nse_bhavcopy"
+            target_date, today_rows, file_sha256=today_sha, universe_count=today_cov, source=today_source
         )
         res.ready = True
+        return res
+
+    if last_partial_cov is not None and not blocked_today:
+        res.universe_coverage = last_partial_cov
+        res.stale_reason = f"Shrunk Bhavcopy universe coverage for {target_date}: {last_partial_cov}/{len(equity_syms)} (<{min_required})"
+        logger.error("[bhavcopy] %s", res.stale_reason)
         return res
 
     # If Bhavcopy 403/blocked (or failed after polls when blocked), fall back to chunked yfinance for today only

@@ -80,7 +80,7 @@ def check_fii_dii() -> tuple[bool, str, str]:
 
 def check_bhavcopy() -> tuple[bool, str, str]:
     from trader.discovery.calendar import prev_trading_day
-    from trader.ingestion.bhavcopy import parse_bhavcopy_csv
+    from trader.ingestion.bhavcopy import parse_bhavcopy_csv, parse_udiff_bhavcopy_zip
     from trader.nse import BhavcopyBlockedError, get_nse_client
 
     client = get_nse_client()
@@ -91,13 +91,20 @@ def check_bhavcopy() -> tuple[bool, str, str]:
             if fetched is not None:
                 raw_bytes, sha = fetched
                 rows, univ_cnt = parse_bhavcopy_csv(raw_bytes, probe_date)
-                return True, "200", f"{probe_date.isoformat()} rows={len(rows)} univ={univ_cnt} sha={sha[:8]}"
+                if univ_cnt >= 490:
+                    return True, "200", f"{probe_date.isoformat()} full rows={len(rows)} univ={univ_cnt} sha={sha[:8]}"
+            udiff = client.fetch_udiff_bhavcopy_zip(probe_date)
+            if udiff is not None:
+                zip_bytes, sha = udiff
+                rows, univ_cnt = parse_udiff_bhavcopy_zip(zip_bytes, probe_date)
+                if univ_cnt >= 490:
+                    return True, "200", f"{probe_date.isoformat()} udiff rows={len(rows)} univ={univ_cnt} sha={sha[:8]}"
             probe_date = prev_trading_day(probe_date)
         except BhavcopyBlockedError as exc:
             return False, "403", str(exc)[:120]
         except Exception as exc:
             return False, "ERR", str(exc)[:120]
-    return False, "404", "no bhavcopy published in last 5 trading days"
+    return False, "404", "no complete bhavcopy published in last 5 trading days"
 
 
 def check_nse_endpoint(label: str, fn) -> tuple[bool, str, str]:

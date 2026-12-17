@@ -296,3 +296,95 @@ def test_sync_fills_recent_tail_gap_even_when_old_rows_exceed_lookback():
     assert res.ready is True
     # 2026-12-11 (Fri) is between max(prior=2026-12-10) and 2026-12-14 (Mon), so it must be backfilled
     assert "2026-12-11" in res.backfilled_dates
+
+
+def test_truncated_sec_bhavdata_full_falls_back_to_udiff_and_mto():
+    import io
+    import zipfile
+    from trader.discovery.universe import get_equity_symbol_set
+    from trader.ingestion.bhavcopy import parse_mto_delivery, parse_udiff_bhavcopy_zip
+
+    eq_syms = sorted(get_equity_symbol_set())
+    mto_bytes = (
+        "Record Type,Sr No,Name of Security,Series,Qty,DelivQty,DelivPct\n"
+        f"20,1,{eq_syms[0]},EQ,100000,62500,62.50\n"
+    ).encode("utf-8")
+    deliv = parse_mto_delivery(mto_bytes)
+    assert deliv[(eq_syms[0], "EQ")] == (62500, 62.50)
+
+    udiff_lines = [
+        "TradDt,ISIN,TckrSymb,SctySrs,OpnPric,HghPric,LwPric,ClsPric,LastPric,PrvsClsgPric,TtlTradgVol,TtlTrfVal"
+    ] + [
+        f"2026-12-17,INE000A01001,{s},EQ,100,104,99,103,103,100,100000,10300000.0"
+        for s in eq_syms
+    ]
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr("BhavCopy_NSE_CM_0_0_0_20261217_F_0000.csv", "\n".join(udiff_lines))
+    zip_bytes = buf.getvalue()
+
+    parsed, cnt = parse_udiff_bhavcopy_zip(zip_bytes, date(2026, 12, 17), delivery_map=deliv)
+    assert cnt == len(eq_syms)
+    first = next(r for r in parsed if r["symbol"] == eq_syms[0])
+    assert first["deliv_qty"] == 62500
+    assert first["deliv_pct"] == pytest.approx(62.50)
+
+    # Simulate today's failure: sec_bhavdata_full returns truncated 198/497 CSV, UDiFF + MTO succeeds with full 497/497
+    db = MagicMock()
+    db.get_bhavcopy_distinct_dates.return_value = ["2026-12-16"]
+    db.get_bhavcopy_ingest_info.return_value = None
+
+    client = MagicMock()
+    truncated_bytes = _sample_csv()
+    client.fetch_bhavcopy_csv.return_value = (truncated_bytes, "truncsha")
+    client.fetch_udiff_bhavcopy_zip.return_value = (zip_bytes, "udiffsha")
+    client.fetch_mto_delivery_dat.return_value = (mto_bytes, "mtosha")
+
+    res = sync_bhavcopy_history(
+        "2026-12-17",
+        lookback_trading_days=2,
+        backfill_sleep_seconds=0.0,
+        db=db,
+        nse_client=client,
+        is_holiday_fn=lambda _d: False,
+    )
+    assert res.ready is True
+    assert res.universe_coverage == len(eq_syms)
+    assert res.file_sha256 == "udiffsha"
+    assert db.upsert_bhavcopy_bars.call_args.kwargs.get("source") == "nse_udiff_bhavcopy"
+
+
+def test_sync_retries_when_truncated_on_first_poll_attempt():
+    from trader.discovery.universe import get_equity_symbol_set
+
+    eq_syms = sorted(get_equity_symbol_set())
+    full_lines = [
+        "SYMBOL,SERIES,DATE1,PREV_CLOSE,OPEN_PRICE,HIGH_PRICE,LOW_PRICE,CLOSE_PRICE,TTL_TRD_QNTY,DELIV_QTY,DELIV_PER"
+    ] + [f"{s},EQ,17-Dec-2026,100,100,102,99,101,10000,5000,50.0" for s in eq_syms]
+    full_bytes = "\n".join(full_lines).encode("utf-8")
+
+    db = MagicMock()
+    db.get_bhavcopy_distinct_dates.return_value = ["2026-12-16"]
+    db.get_bhavcopy_ingest_info.return_value = None
+
+    client = MagicMock()
+    # First attempt: truncated; Second attempt: complete
+    client.fetch_bhavcopy_csv.side_effect = [
+        (_sample_csv(), "trunc"),
+        (full_bytes, "fullsha"),
+    ]
+    client.fetch_udiff_bhavcopy_zip.return_value = None
+
+    with patch("trader.ingestion.bhavcopy.time.sleep"):
+        res = sync_bhavcopy_history(
+            "2026-12-17",
+            lookback_trading_days=2,
+            poll_attempts=2,
+            poll_interval_seconds=1.0,
+            backfill_sleep_seconds=0.0,
+            db=db,
+            nse_client=client,
+            is_holiday_fn=lambda _d: False,
+        )
+    assert res.ready is True
+    assert res.file_sha256 == "fullsha"

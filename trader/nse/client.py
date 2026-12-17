@@ -170,19 +170,18 @@ class NSEClient:
             return cm if isinstance(cm, list) else []
         return []
 
-    def fetch_bhavcopy_csv(
+    def _download_bytes(
         self,
-        trade_date: date,
+        url: str,
         *,
+        accept: str,
         client: httpx.Client | None = None,
     ) -> tuple[bytes, str] | None:
         """
-        Download NSE full Bhavcopy CSV (`sec_bhavdata_full_{ddmmyyyy}.csv`) from nsearchives.
-        Returns `(raw_bytes, sha256_hex)` on HTTP 200, `None` on HTTP 404 (not published yet or holiday),
+        Download raw bytes from `nsearchives.nseindia.com` with cookie warm-up and retries.
+        Returns `(raw_bytes, sha256_hex)` on HTTP 200, `None` on HTTP 404,
         and raises `BhavcopyBlockedError` on HTTP 403.
         """
-        date_str = trade_date.strftime("%d%m%Y")
-        url = f"{_NSE_ARCHIVES_BASE}/products/content/sec_bhavdata_full_{date_str}.csv"
         owns_client = client is None
         http = client or self._new_client()
         last_exc: Exception | None = None
@@ -193,7 +192,7 @@ class NSEClient:
 
             for attempt in range(self.max_retries):
                 try:
-                    resp = http.get(url, headers={"Accept": "text/csv,text/plain,*/*"})
+                    resp = http.get(url, headers={"Accept": accept})
                     if resp.status_code == 404:
                         return None
                     if resp.status_code == 403:
@@ -217,6 +216,39 @@ class NSEClient:
         finally:
             if owns_client:
                 http.close()
+
+    def fetch_bhavcopy_csv(
+        self,
+        trade_date: date,
+        *,
+        client: httpx.Client | None = None,
+    ) -> tuple[bytes, str] | None:
+        """Download NSE `sec_bhavdata_full_{ddmmyyyy}.csv`."""
+        date_str = trade_date.strftime("%d%m%Y")
+        url = f"{_NSE_ARCHIVES_BASE}/products/content/sec_bhavdata_full_{date_str}.csv"
+        return self._download_bytes(url, accept="text/csv,text/plain,*/*", client=client)
+
+    def fetch_udiff_bhavcopy_zip(
+        self,
+        trade_date: date,
+        *,
+        client: httpx.Client | None = None,
+    ) -> tuple[bytes, str] | None:
+        """Download NSE UDiFF `BhavCopy_NSE_CM_0_0_0_{yyyymmdd}_F_0000.csv.zip`."""
+        date_str = trade_date.strftime("%Y%m%d")
+        url = f"{_NSE_ARCHIVES_BASE}/content/cm/BhavCopy_NSE_CM_0_0_0_{date_str}_F_0000.csv.zip"
+        return self._download_bytes(url, accept="application/zip,*/*", client=client)
+
+    def fetch_mto_delivery_dat(
+        self,
+        trade_date: date,
+        *,
+        client: httpx.Client | None = None,
+    ) -> tuple[bytes, str] | None:
+        """Download NSE security-wise delivery file `MTO_{ddmmyyyy}.DAT`."""
+        date_str = trade_date.strftime("%d%m%Y")
+        url = f"{_NSE_ARCHIVES_BASE}/archives/equities/mto/MTO_{date_str}.DAT"
+        return self._download_bytes(url, accept="text/plain,*/*", client=client)
 
 
 def get_nse_client() -> NSEClient:
