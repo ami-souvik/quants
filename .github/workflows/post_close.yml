@@ -2,8 +2,8 @@ name: Post-Close Daily Pipeline
 
 on:
   schedule:
-    # 17:47 IST (12:17 UTC) Mon-Fri — off :00/:30 contention and aligned with Bhavcopy publish time
-    - cron: '17 12 * * 1-5'
+    # 18:15 IST (12:45 UTC) Mon-Fri — after NSE publishes full Bhavcopy & UDiFF
+    - cron: '45 12 * * 1-5'
   workflow_dispatch:
     inputs:
       dry_run:

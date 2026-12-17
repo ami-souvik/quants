@@ -9,7 +9,7 @@
     },
     "post-close": {
       "path": "/api/cron/trigger?workflow=post_close.yml",
-      "schedule": "47 17 * * 1-5",
+      "schedule": "15 18 * * 1-5",
       "timezone": "Asia/Kolkata",
       "requestMethod": "GET"
     },
@@ -21,7 +21,7 @@
     },
     "watchdog": {
       "path": "/api/cron/watchdog",
-      "schedule": "17 19 * * 1-5",
+      "schedule": "37 19 * * 1-5",
       "timezone": "Asia/Kolkata",
       "requestMethod": "GET"
     }
