@@ -2,8 +2,8 @@ name: Post-Close Daily Pipeline
 
 on:
   schedule:
-    # 16:30 IST (11:00 UTC) Mon-Fri
-    - cron: '0 11 * * 1-5'
+    # 17:47 IST (12:17 UTC) Mon-Fri — off :00/:30 contention and aligned with Bhavcopy publish time
+    - cron: '17 12 * * 1-5'
   workflow_dispatch:
     inputs:
       dry_run:
@@ -41,6 +41,9 @@ jobs:
           REDDIT_CLIENT_ID: ${{ secrets.REDDIT_CLIENT_ID }}
           REDDIT_CLIENT_SECRET: ${{ secrets.REDDIT_CLIENT_SECRET }}
           SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+          SLACK_ALERTS_ENABLED: "true"
+          BHAVCOPY_POLL_ATTEMPTS: "4"
+          BHAVCOPY_POLL_INTERVAL_SECONDS: "180"
 
           # 1. Extraction & classification (keep cheap & fast)
           AGENT_MODEL_NEWS_SENTIMENT: ${{ secrets.AGENT_MODEL_NEWS_SENTIMENT }}

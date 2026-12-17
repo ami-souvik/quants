@@ -2,8 +2,8 @@ name: Pre-Market Digest
 
 on:
   schedule:
-    # 08:30 IST (03:00 UTC) Mon-Fri
-    - cron: '0 3 * * 1-5'
+    # 08:23 IST (02:53 UTC) Mon-Fri — off the :00 minute spike to avoid GitHub cron drops
+    - cron: '53 2 * * 1-5'
   workflow_dispatch:
 
 concurrency:
@@ -33,6 +33,7 @@ jobs:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+          SLACK_ALERTS_ENABLED: "true"
 
           # 1. Extraction & classification (keep cheap & fast)
           AGENT_MODEL_NEWS_SENTIMENT: ${{ secrets.AGENT_MODEL_NEWS_SENTIMENT }}

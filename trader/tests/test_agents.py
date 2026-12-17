@@ -416,3 +416,10 @@ def test_call_anthropic_uses_output_config_and_skips_thinking_blocks():
     assert "temperature" not in kwargs
     assert kwargs["output_config"]["format"]["type"] == "json_schema"
     assert kwargs["max_tokens"] == 2048
+
+
+def test_empty_agent_model_env_preserves_default(monkeypatch):
+    monkeypatch.setenv("AGENT_MODEL_NEWS_SENTIMENT", "")
+    from trader.config.settings import Settings
+    s = Settings(_env_file=None)
+    assert s.agent_model_news_sentiment == "google/gemini-2.5-flash"
