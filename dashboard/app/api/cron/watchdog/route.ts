@@ -115,7 +115,7 @@ export async function GET(request: NextRequest) {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          text: `WATCHDOG_ALERT: No completed post_close run recorded for ${istDate} by 18:00 IST.`,
+          text: `WATCHDOG_ALERT: No completed post_close run recorded for ${istDate} by 19:17 IST.`,
         }),
       });
       alerted = resp.ok;

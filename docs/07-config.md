@@ -40,7 +40,8 @@
 | `DATABASE_URL` | `postgresql://...` | Infra | **Yes** | `settings.py`, `dashboard/lib/db.ts` | `.env`, Actions, Vercel |
 | `BETTER_AUTH_SECRET` | `""` | Auth | **Yes** | `dashboard/lib/server-auth.ts` | Vercel, `dashboard/.env.local` |
 | `BETTER_AUTH_URL` | `http://localhost:3000` | Auth | No | `dashboard/lib/auth.ts` | Vercel, `dashboard/.env.local` |
-| `CRON_SECRET` | `""` | Infra | **Yes** | `dashboard/app/api/cron/watchdog/route.ts` | Vercel |
+| `CRON_SECRET` | `""` | Infra | **Yes** | `dashboard/app/api/cron/watchdog/route.ts`, `trigger/route.ts` | Vercel |
+| `GITHUB_DISPATCH_TOKEN` | `""` | Infra | **Yes** | `dashboard/app/api/cron/trigger/route.ts` | Vercel (optional) |
 | `API_KEY` | `changeme-local-dev` | Infra | **Yes** | `settings.py` | `.env` |
 | `ENVIRONMENT` | `development` | Infra | No | `settings.py`, `supabase-data.ts` | `.env`, Actions, Vercel |
 | `LOG_LEVEL`, `LOG_FILE` | `INFO`, `logs/trader.log` | Infra | No | `settings.py`, `daily_run.py` | `.env` |

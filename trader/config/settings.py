@@ -140,6 +140,22 @@ class Settings(BaseSettings):
     # Schema retry behaviour
     agent_schema_retry_enabled: bool = Field(default=True)
 
+    @field_validator(
+        "agent_model_news_sentiment",
+        "agent_model_technical",
+        "agent_model_fundamentals",
+        "agent_model_bull_bear",
+        "agent_model_portfolio_manager",
+        "agent_model_portfolio_manager_escalation",
+        mode="before",
+    )
+    @classmethod
+    def empty_model_uses_default(cls, v: object, info) -> object:
+        # Unset GitHub Actions secrets pass empty string ""; keep class default instead of falling back to Ollama.
+        if isinstance(v, str) and not v.strip():
+            return cls.model_fields[info.field_name].default
+        return v
+
     @field_validator("paper_trading_mode")
     @classmethod
     def paper_mode_must_be_true_in_phase1(cls, v: bool) -> bool:
