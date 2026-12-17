@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useState, useCallback } from "react";
-import { Input, PageHeader } from "@polaris-frame/ui";
+import { Card, EmptyState, PageHeader } from "@polaris-frame/ui";
+import { useSelectedDate } from "@/lib/date-state";
 import {
   api,
   formatINR,
@@ -13,10 +14,6 @@ import {
 } from "@/lib/api";
 
 // ── helpers ──────────────────────────────────────────────────────────────────
-
-function today(): string {
-  return new Date().toLocaleDateString("en-CA"); // yyyy-mm-dd local
-}
 
 function fmtIst(iso: string | null | undefined): string {
   if (!iso) return "—";
@@ -374,9 +371,9 @@ function TickerCard({ t }: { t: ReportTicker }) {
 // ── Main page ─────────────────────────────────────────────────────────────────
 
 export default function ReportPage() {
-  const [date, setDate] = useState(today());
+  const date = useSelectedDate();
   const [report, setReport] = useState<DailyReportResponse | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async (d: string) => {
@@ -387,9 +384,7 @@ export default function ReportPage() {
       setReport(data);
     } catch (e) {
       const msg = e instanceof Error ? e.message : "Failed to load report";
-      if (msg.includes("404")) {
-        setError(`No report found for ${d}. The daily run may not have completed yet.`);
-      } else {
+      if (!msg.includes("404") && !msg.toLowerCase().includes("no report")) {
         setError(msg);
       }
       setReport(null);
@@ -412,27 +407,32 @@ export default function ReportPage() {
       <PageHeader
         title="Daily Run Report"
         subtitle="Full pipeline trace — agent outputs, errors, fills, and costs"
-        actions={
-          <Input
-            type="date"
-            value={date}
-            max={today()}
-            onChange={(e) => setDate(e.target.value)}
-            className="w-auto font-mono"
-          />
-        }
       />
 
       {/* Loading */}
       {loading && (
-        <div className="text-subtle text-[13px] py-12 text-center">Loading report…</div>
+        <Card>
+          <p className="text-subtle text-[13px] py-8 text-center">
+            Loading report…
+          </p>
+        </Card>
       )}
 
       {/* Error */}
       {!loading && error && (
-        <div className="border border-bear/40 bg-bear/8 rounded p-6 text-center">
-          <p className="text-bear text-[13px]">{error}</p>
-        </div>
+        <Card title="API Offline">
+          <p className="text-[13px] text-bear font-mono">{error}</p>
+        </Card>
+      )}
+
+      {/* Empty state */}
+      {!loading && !error && !report && (
+        <Card>
+          <EmptyState
+            title={`No daily report recorded for ${date}`}
+            description="Run the daily pipeline or select a different date."
+          />
+        </Card>
       )}
 
       {/* Report content */}

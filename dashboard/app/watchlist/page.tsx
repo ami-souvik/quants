@@ -11,24 +11,20 @@ import {
   TableHeader,
   TableRow,
 } from "@polaris-frame/ui";
-import { DecisionsDatePicker } from "@/components/DecisionsDatePicker";
 import { StatusChip } from "@/components/StatusChip";
+import { getServerSelectedDate } from "@/lib/server-date";
 import { getWatchlist } from "@/lib/supabase-data";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 60;
 
-export default async function WatchlistPage({
-  searchParams,
-}: {
-  searchParams: { date?: string };
-}) {
-  const dateParam = searchParams?.date;
+export default async function WatchlistPage() {
+  const selectedDate = getServerSelectedDate();
   let data = null;
   let error: string | null = null;
 
   try {
-    data = await getWatchlist(dateParam);
+    data = await getWatchlist(selectedDate);
   } catch (err) {
     error = err instanceof Error ? err.message : "Database offline";
   }
@@ -42,11 +38,6 @@ export default async function WatchlistPage({
           data?.date
             ? `Candidates for ${data.date} from breakouts, results, order wins & FII/DII flows`
             : "Pre-market / post-close candidate scan"
-        }
-        actions={
-          <DecisionsDatePicker
-            selectedDate={data?.date ?? dateParam ?? new Date().toISOString().slice(0, 10)}
-          />
         }
       />
 
@@ -121,9 +112,7 @@ export default async function WatchlistPage({
                   </TableCell>
                   <TableCell align="right">
                     <Link
-                      href={`/stock/${encodeURIComponent(entry.symbol)}${
-                        data.date ? `?date=${data.date}` : ""
-                      }`}
+                      href={`/stock/${encodeURIComponent(entry.symbol)}`}
                       className="inline-flex min-h-[44px] items-center border border-black/[0.15] px-3 text-[13px] font-medium text-[#101010] hover:bg-[#f7f7f7] focus:outline-none focus:ring-2 focus:ring-[#101010]"
                     >
                       Open deep dive

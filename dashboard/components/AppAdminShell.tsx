@@ -12,6 +12,8 @@ import {
   SettingsIcon,
 } from "@polaris-frame/ui";
 import "@polaris-frame/ui/styles.css";
+import { SidebarDatePicker } from "@/components/SidebarDatePicker";
+import { SelectedDateProvider } from "@/lib/date-state";
 
 export function AppAdminShell({
   children,
@@ -24,15 +26,16 @@ export function AppAdminShell({
   const router = useRouter();
 
   return (
-    <AdminShell
-      currentPath={pathname}
-      homePath="/"
-      onNavigate={(href) => router.push(href)}
-      renderLink={({ href, children: linkChildren, ...rest }) => (
-        <Link href={href} {...rest}>
-          {linkChildren}
-        </Link>
-      )}
+    <SelectedDateProvider>
+      <AdminShell
+        currentPath={pathname}
+        homePath="/"
+        onNavigate={(href) => router.push(href)}
+        renderLink={({ href, children: linkChildren, ...rest }) => (
+          <Link href={href} prefetch={false} {...rest}>
+            {linkChildren}
+          </Link>
+        )}
       brand={{ name: "Quants", badgeText: isMock ? "MOCK DATA" : "PAPER", href: "/" }}
       searchPlaceholder="Jump to section..."
       navItems={[
@@ -68,9 +71,10 @@ export function AppAdminShell({
         { label: "Review", href: "/review", icon: <ContentIcon /> },
         { label: "Profile", href: "/profile", icon: <SettingsIcon /> },
       ]}
-      statusBox={{
-        text: "Paper Trading · CNC Delivery · NSE · Not Financial Advice",
-      }}
+        statusBox={{
+          text: "Paper Trading · CNC Delivery · NSE · Not Financial Advice",
+          footerSlot: <SidebarDatePicker />,
+        }}
     >
       <div className="mx-auto max-w-[1280px] space-y-5">
         {isMock && (
@@ -83,6 +87,7 @@ export function AppAdminShell({
         )}
         {children}
       </div>
-    </AdminShell>
+      </AdminShell>
+    </SelectedDateProvider>
   );
 }

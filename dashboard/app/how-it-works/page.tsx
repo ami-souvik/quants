@@ -186,7 +186,7 @@ export default function HowItWorksPage() {
 
       {/* ── hero ──────────────────────────────────────────────────────────── */}
       <div className="border border-border bg-surface p-6">
-        <div className="flex items-start justify-between flex-wrap gap-6">
+        <div className="flex max-lg:flex-col items-start justify-between flex-wrap gap-6">
           <div className="flex-1 min-w-0">
             <h1 className="text-xl font-semibold text-text mb-3">How the System Works</h1>
             <p className="text-subtle max-w-2xl text-[13px] leading-relaxed">

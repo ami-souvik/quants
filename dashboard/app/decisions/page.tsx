@@ -3,19 +3,15 @@
  */
 import { Badge, Card, EmptyState, PageHeader } from "@polaris-frame/ui";
 import { getDecisions } from "@/lib/supabase-data";
+import { getServerSelectedDate, getTodayIstDate } from "@/lib/server-date";
 import { DecisionCard } from "@/components/DecisionCard";
-import { DecisionsDatePicker } from "@/components/DecisionsDatePicker";
 import { RefreshButton } from "@/components/RefreshButton";
 
+export const dynamic = "force-dynamic";
 export const revalidate = 60;
 
-interface Props {
-  searchParams: { date?: string };
-}
-
-export default async function DecisionsPage({ searchParams }: Props) {
-  const selectedDate =
-    searchParams.date ?? new Date().toISOString().split("T")[0];
+export default async function DecisionsPage() {
+  const selectedDate = getServerSelectedDate() ?? getTodayIstDate();
 
   let data = null;
   let error: string | null = null;
@@ -38,12 +34,7 @@ export default async function DecisionsPage({ searchParams }: Props) {
       <PageHeader
         title="Decision Log"
         subtitle="5-agent pipeline outputs for all 15 tickers"
-        actions={
-          <div className="flex gap-2">
-            <DecisionsDatePicker selectedDate={selectedDate} />
-            <RefreshButton />
-          </div>
-        }
+        actions={<RefreshButton />}
       />
 
       {error && (

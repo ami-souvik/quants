@@ -4,6 +4,7 @@ import { GateChecklist } from "@/components/GateChecklist";
 import { LevelsCard } from "@/components/LevelsCard";
 import { ScoreBars } from "@/components/ScoreBars";
 import { StatusChip } from "@/components/StatusChip";
+import { getServerSelectedDate } from "@/lib/server-date";
 import { getStockDeepDive } from "@/lib/supabase-data";
 
 export const dynamic = "force-dynamic";
@@ -11,18 +12,16 @@ export const revalidate = 60;
 
 export default async function StockDeepDivePage({
   params,
-  searchParams,
 }: {
   params: { symbol: string };
-  searchParams: { date?: string };
 }) {
   const symbol = decodeURIComponent(params.symbol).toUpperCase();
-  const dateParam = searchParams?.date;
+  const selectedDate = getServerSelectedDate();
 
   let data = null;
   let error: string | null = null;
   try {
-    data = await getStockDeepDive(symbol, dateParam);
+    data = await getStockDeepDive(symbol, selectedDate);
   } catch (err) {
     error = err instanceof Error ? err.message : "Database offline";
   }

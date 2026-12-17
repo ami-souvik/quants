@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useState, useCallback } from "react";
-import { Input, PageHeader } from "@polaris-frame/ui";
+import { Card, EmptyState, PageHeader } from "@polaris-frame/ui";
+import { useSelectedDate } from "@/lib/date-state";
 import {
   api,
   type LogSession,
@@ -10,10 +11,6 @@ import {
 } from "@/lib/api";
 
 // ── helpers ───────────────────────────────────────────────────────────────────
-
-function today(): string {
-  return new Date().toLocaleDateString("en-CA");
-}
 
 function fmtIst(iso: string): string {
   if (!iso) return "—";
@@ -206,8 +203,13 @@ function LogDetailPanel({
           </table>
         )}
         {!loading && data && visibleLines.length === 0 && (
-          <div className="text-subtle text-[12px] text-center py-16">
-            No {filter !== "ALL" ? filter.toLowerCase() + " " : ""}lines found.
+          <div className="p-6">
+            <Card>
+              <EmptyState
+                title={`No ${filter !== "ALL" ? filter.toLowerCase() + " " : ""}lines found`}
+                description="Try selecting a different log level filter above."
+              />
+            </Card>
           </div>
         )}
       </div>
@@ -288,9 +290,9 @@ function SessionRow({
 // ── Main page ─────────────────────────────────────────────────────────────────
 
 export default function LogsPage() {
-  const [date, setDate] = useState(today());
+  const date = useSelectedDate();
   const [sessions, setSessions] = useState<LogSession[]>([]);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [activeKey, setActiveKey] = useState<string | null>(null);
 
@@ -335,15 +337,6 @@ export default function LogsPage() {
       <PageHeader
         title="Run Logs"
         subtitle="Each row is one completed run · stored in Supabase · click to view full log"
-        actions={
-          <Input
-            type="date"
-            value={date}
-            max={today()}
-            onChange={(e) => setDate(e.target.value)}
-            className="w-auto font-mono"
-          />
-        }
       />
 
       {/* Day-level summary strip */}
@@ -374,26 +367,28 @@ export default function LogsPage() {
 
       {/* Loading */}
       {loading && (
-        <div className="text-subtle text-[13px] py-16 text-center">
-          Loading sessions…
-        </div>
+        <Card>
+          <p className="text-subtle text-[13px] py-8 text-center">
+            Loading sessions…
+          </p>
+        </Card>
       )}
 
       {/* Error */}
       {!loading && error && (
-        <div className="border border-bear/40 bg-bear/8 p-4 text-bear text-[12px] font-mono">
-          {error}
-        </div>
+        <Card title="API Offline">
+          <p className="text-[13px] text-bear font-mono">{error}</p>
+        </Card>
       )}
 
       {/* Empty state */}
       {!loading && !error && sessions.length === 0 && (
-        <div className="border border-border py-20 text-center">
-          <p className="text-muted text-[13px]">No log sessions for {date}</p>
-          <p className="text-subtle text-[11px] mt-2">
-            Run the daily pipeline — it uploads its log to S3 on completion.
-          </p>
-        </div>
+        <Card>
+          <EmptyState
+            title={`No log sessions recorded for ${date}`}
+            description="Run the daily pipeline or select a different date."
+          />
+        </Card>
       )}
 
       {/* Session list — CloudWatch log streams style */}
