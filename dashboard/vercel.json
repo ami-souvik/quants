@@ -1,20 +1,29 @@
 {
-  "crons": [
-    {
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "schedules": {
+    "pre-market": {
       "path": "/api/cron/trigger?workflow=pre_market.yml",
-      "schedule": "53 2 * * 1-5"
+      "schedule": "23 8 * * 1-5",
+      "timezone": "Asia/Kolkata",
+      "requestMethod": "GET"
     },
-    {
+    "post-close": {
       "path": "/api/cron/trigger?workflow=post_close.yml",
-      "schedule": "17 12 * * 1-5"
+      "schedule": "47 17 * * 1-5",
+      "timezone": "Asia/Kolkata",
+      "requestMethod": "GET"
     },
-    {
+    "weekly-review": {
       "path": "/api/cron/trigger?workflow=weekly_review.yml",
-      "schedule": "43 4 * * 6"
+      "schedule": "13 10 * * 6",
+      "timezone": "Asia/Kolkata",
+      "requestMethod": "GET"
     },
-    {
+    "watchdog": {
       "path": "/api/cron/watchdog",
-      "schedule": "47 13 * * 1-5"
+      "schedule": "17 19 * * 1-5",
+      "timezone": "Asia/Kolkata",
+      "requestMethod": "GET"
     }
-  ]
+  }
 }
