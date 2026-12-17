@@ -5,6 +5,14 @@
       "schedule": "53 2 * * 1-5"
     },
     {
+      "path": "/api/cron/trigger?workflow=post_close.yml",
+      "schedule": "17 12 * * 1-5"
+    },
+    {
+      "path": "/api/cron/trigger?workflow=weekly_review.yml",
+      "schedule": "43 4 * * 6"
+    },
+    {
       "path": "/api/cron/watchdog",
       "schedule": "47 13 * * 1-5"
     }
