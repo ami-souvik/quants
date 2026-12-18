@@ -803,6 +803,68 @@ def run_daily(trade_date_str: str | None = None) -> DailyRunState:
         completed_at=completed_at,
     )
 
+    # Build run_funnel row for Step 6 persistence and daily digest summary line
+    try:
+        dur_s = round((datetime.fromisoformat(completed_at) - datetime.fromisoformat(started_at)).total_seconds(), 2)
+    except Exception:
+        dur_s = 0.0
+    exits_by_reason: dict[str, int] = {}
+    for ex_fill in exit_res.exits:
+        reason = str(getattr(ex_fill, "reason", "EXIT") or "EXIT")
+        exits_by_reason[reason] = exits_by_reason.get(reason, 0) + 1
+    per_gate_f = decide_res.funnel.get("per_gate", {}) if isinstance(decide_res.funnel, dict) else {}
+    top_blocker = ""
+    top_fail_cnt = 0
+    for gid, counts in per_gate_f.items():
+        total_f = int(counts.get("FAIL", 0)) + int(counts.get("UNKNOWN", 0))
+        if total_f > top_fail_cnt:
+            top_fail_cnt = total_f
+            top_blocker = gid
+    univ_cov = sync_res.universe_coverage if sync_res is not None else research_res.scanned_count
+    univ_tot = sync_res.universe_total if (sync_res is not None and sync_res.universe_total) else max(univ_cov, 1)
+    bars_cov_pct = round((univ_cov / univ_tot) * 100.0, 2) if univ_tot > 0 else 0.0
+    if settings.is_mock:
+        bhav_src = "mock"
+    elif sync_res is None:
+        bhav_src = "yfinance_fallback"
+    elif sync_res.used_yfinance_fallback:
+        bhav_src = "yfinance_fallback"
+    elif "udiff" in (sync_res.source or "").lower():
+        bhav_src = "udiff"
+    else:
+        bhav_src = "primary"
+    run_funnel_row = {
+        "run_date": trade_date_str,
+        "universe_symbols_with_bars": int(univ_cov),
+        "bars_coverage_pct": bars_cov_pct,
+        "bhavcopy_source": bhav_src,
+        "scan_candidates": len(research_res.candidates),
+        "scan_trigger_breakdown": decide_res.funnel.get("scan_trigger_breakdown", {}),
+        "researched": int(decide_res.funnel.get("researched", 0)),
+        "research_failed": int(decide_res.funnel.get("research_failed", 0)),
+        "skipped_budget": int(decide_res.funnel.get("skipped_budget", 0)),
+        "pm_buy": int(decide_res.funnel.get("pm_buy", 0)),
+        "pm_hold": int(decide_res.funnel.get("pm_hold", 0)),
+        "pm_other": int(decide_res.funnel.get("pm_other", 0)),
+        "llm_fallback_count": int(decide_res.funnel.get("llm_fallback_count", 0)),
+        "gate_evaluated": int(decide_res.funnel.get("gated_candidates", 0)),
+        "gate_passed": int(decide_res.funnel.get("passed_all_gates", 0)),
+        "queued": len(decide_res.selected_orders),
+        "orders_filled": len(settle_res.fills),
+        "orders_expired": len(settle_res.expired_symbols),
+        "exits_by_reason": exits_by_reason,
+        "llm_cost_usd": round(research_res.total_cost_usd, 6),
+        "duration_seconds": dur_s,
+        "top_blocker": top_blocker,
+        "data_flags": {
+            "stale_data": any("stale" in e.lower() for e in run_errors),
+            "used_yfinance_fallback": bool(sync_res.used_yfinance_fallback) if sync_res is not None else False,
+            "asm_unknown_count": int(decide_res.funnel.get("asm_unknown_count", 0)),
+            "event_unknown_count": int(decide_res.funnel.get("event_unknown_count", 0)),
+            "run_errors_count": len(run_errors),
+        },
+    }
+
     # ── Step 6: Publish ───────────────────────────────────────────────────────
     run_publish_step(
         trade_date=trade_date_str,
@@ -824,6 +886,7 @@ def run_daily(trade_date_str: str | None = None) -> DailyRunState:
         persist_report_fn=persist_report,
         is_holiday_fn=effective_is_holiday,
         dry_run=settings.dry_run,
+        run_funnel_row=run_funnel_row,
     )
 
     logger.info(

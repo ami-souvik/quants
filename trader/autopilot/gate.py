@@ -43,6 +43,9 @@ class GateEvaluation:
     threshold: dict[str, Any] = field(default_factory=dict)
     inputs: dict[str, Any] = field(default_factory=dict)
     reason: str = ""
+    value: float | None = None
+    threshold_num: float | None = None
+    cause: str = "strategy"          # "strategy" | "data"
 
     def as_dict(self, *, symbol: str = "", date: str = "") -> dict[str, Any]:
         payload: dict[str, Any] = {
@@ -53,12 +56,69 @@ class GateEvaluation:
             "threshold": self.threshold,
             "inputs": self.inputs,
             "reason": self.reason,
+            "value": self.value,
+            "threshold_num": self.threshold_num,
+            "cause": self.cause,
         }
         if symbol:
             payload["symbol"] = symbol
         if date:
             payload["date"] = date
         return payload
+
+
+def _extract_numeric_pair(ev: GateEvaluation) -> tuple[float | None, float | None]:
+    """Extract canonical numeric (value, threshold_num) for rules that have one."""
+    obs = ev.observed or {}
+    thr = ev.threshold or {}
+    gid = ev.gate_id
+    if gid == "G3":
+        return (_safe_float(obs.get("avg_traded_value_cr")), _safe_float(thr.get("min_avg_traded_value_cr")))
+    if gid == "G4":
+        return (_safe_float(obs.get("position_value_inr")), _safe_float(thr.get("max_allowed_value_inr")))
+    if gid == "G5":
+        return (_safe_float(obs.get("open_positions")), _safe_float(thr.get("max_open_positions")))
+    if gid == "G6":
+        return (_safe_float(obs.get("net_rr")), _safe_float(thr.get("min_rr")))
+    if gid == "G7":
+        return (_safe_float(obs.get("stop_distance_pct")), _safe_float(thr.get("max_stop_pct")))
+    if gid == "G8":
+        return (_safe_float(obs.get("weighted_total")), _safe_float(thr.get("min_score")))
+    if gid == "G9":
+        return (_safe_float(obs.get("buy_votes")), _safe_float(thr.get("min_samples")))
+    if gid == "G12":
+        return (_safe_float(obs.get("new_entries_today")), _safe_float(thr.get("max_entries_per_day")))
+    if gid == "G13":
+        return (_safe_float(obs.get("weekly_return_pct")), _safe_float(thr.get("min_weekly_return_pct_exclusive")))
+    if gid == "G14":
+        return (_safe_float(obs.get("daily_llm_cost_usd")), _safe_float(thr.get("daily_llm_budget_usd")))
+    return (None, None)
+
+
+def _safe_float(val: Any) -> float | None:
+    if val is None or isinstance(val, bool):
+        return None
+    try:
+        return round(float(val), 4)
+    except (TypeError, ValueError):
+        return None
+
+
+def _classify_cause(ev: GateEvaluation) -> str:
+    """Classify a gate evaluation failure as 'data' (plumbing/UNKNOWN/stale) or 'strategy'."""
+    if ev.status == "UNKNOWN":
+        return "data"
+    obs = ev.observed or {}
+    if ev.gate_id == "G3" and obs.get("restriction_status") == "UNKNOWN":
+        return "data"
+    if ev.gate_id == "G10" and not obs.get("calendar_readable", True):
+        return "data"
+    if ev.gate_id == "G11" and not obs.get("data_is_fresh", True):
+        return "data"
+    reason_l = (ev.reason or "").lower()
+    if any(tok in reason_l for tok in ("unknown", "unreachable", "unreadable", "stale", "unavailable")):
+        return "data"
+    return "strategy"
 
 
 @dataclass
@@ -69,10 +129,33 @@ class GateResult:
     rules: list[GateRuleResult] = field(default_factory=list)
     failing_rules: list[str] = field(default_factory=list)
     evaluations: list[GateEvaluation] = field(default_factory=list)
+    levels: dict[str, Any] = field(default_factory=dict)
 
     @property
     def passed(self) -> bool:
         return self.outcome == "QUEUED"
+
+    def structured_rules(self) -> list[dict[str, Any]]:
+        out: list[dict[str, Any]] = []
+        for ev in self.evaluations:
+            out.append({
+                "id": ev.gate_id,
+                "name": ev.gate_name,
+                "passed": ev.status == "PASS",
+                "status": ev.status,
+                "value": ev.value,
+                "threshold": ev.threshold_num,
+                "cause": ev.cause,
+                "detail": ev.reason,
+            })
+        return out
+
+    def rule_causes(self) -> dict[str, str]:
+        return {
+            ev.gate_id: ev.cause
+            for ev in self.evaluations
+            if ev.status != "PASS"
+        }
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -81,6 +164,9 @@ class GateResult:
             "outcome": self.outcome,
             "rules": [r.as_dict() for r in self.rules],
             "failing_rules": self.failing_rules,
+            "levels": self.levels,
+            "structured_rules": self.structured_rules(),
+            "rule_causes": self.rule_causes(),
         }
 
 
@@ -347,6 +433,12 @@ def evaluate_autopilot_gate(
         max_weekly_loss_pct=max_weekly_loss_pct,
     )
 
+    for ev in evaluations:
+        val, thr_num = _extract_numeric_pair(ev)
+        ev.value = val
+        ev.threshold_num = thr_num
+        ev.cause = _classify_cause(ev)
+
     return GateResult(
         symbol=symbol,
         date=run_date,
@@ -354,6 +446,22 @@ def evaluate_autopilot_gate(
         rules=results,
         failing_rules=failing,
         evaluations=evaluations,
+        levels={
+            "entry_low": levels.entry_low,
+            "entry_high": levels.entry_high,
+            "stop_loss": levels.stop_loss,
+            "target1": levels.target1,
+            "target2": levels.target2,
+            "qty": levels.qty,
+            "net_rr": levels.net_rr,
+            "gross_rr": levels.gross_rr,
+            "stop_distance_pct": levels.stop_distance_pct,
+            "position_value_inr": levels.position_value_inr,
+            "horizon_days": eff.max_horizon_days,
+            "sector": sector,
+            "avg_traded_value_cr": round(avg_traded_value_cr, 4),
+            "score": round(scorecard_total, 4),
+        },
     )
 
 

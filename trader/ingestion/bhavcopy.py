@@ -75,6 +75,7 @@ class BhavcopySyncResult:
     stale_reason: str = ""
     used_yfinance_fallback: bool = False
     blocked: bool = False
+    source: str = ""
     file_sha256: str = ""
     universe_coverage: int = 0
     universe_total: int = 0
@@ -662,6 +663,7 @@ def sync_bhavcopy_history(
         ingest_info = db.get_bhavcopy_ingest_info(target_date)
         if ingest_info and int(ingest_info.get("universe_count", 0)) >= min_required:
             res.ready = True
+            res.source = str(ingest_info.get("source", "nse_bhavcopy"))
             res.file_sha256 = str(ingest_info.get("file_sha256", ""))
             res.universe_coverage = int(ingest_info.get("universe_count", 0))
             return res
@@ -705,6 +707,7 @@ def sync_bhavcopy_history(
     if today_rows:
         res.file_sha256 = today_sha
         res.universe_coverage = today_cov
+        res.source = today_source
         db.upsert_bhavcopy_bars(
             target_date, today_rows, file_sha256=today_sha, universe_count=today_cov, source=today_source
         )
@@ -725,6 +728,7 @@ def sync_bhavcopy_history(
         univ_cnt = len({r["symbol"] for r in fb_rows if r["symbol"] in equity_syms})
         res.universe_coverage = univ_cnt
         res.used_yfinance_fallback = True
+        res.source = "yfinance_fallback"
         if univ_cnt >= min_required:
             db.upsert_bhavcopy_bars(
                 target_date, fb_rows, file_sha256="yfinance_fallback", universe_count=univ_cnt, source="yfinance_fallback"

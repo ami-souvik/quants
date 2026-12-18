@@ -140,6 +140,10 @@ class Settings(BaseSettings):
     # Schema retry behaviour
     agent_schema_retry_enabled: bool = Field(default=True)
 
+    # Weekly review optional LLM narrative (strictly off by default)
+    weekly_review_llm_narrative: bool = Field(default=False)
+    weekly_review_narrative_model: str = Field(default="google/gemini-2.5-flash")
+
     @field_validator(
         "agent_model_news_sentiment",
         "agent_model_technical",

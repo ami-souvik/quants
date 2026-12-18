@@ -38,6 +38,7 @@ def run_publish_step(
     persist_report_fn: Callable[[dict[str, Any]], None],
     is_holiday_fn: Callable[[str], bool] | None = None,
     dry_run: bool = False,
+    run_funnel_row: dict[str, Any] | None = None,
 ) -> None:
     """
     Persist Step 4/5/6 artifacts and emit batched Slack alerts + post-close digest.
@@ -59,6 +60,12 @@ def run_publish_step(
 
     if not dry_run:
         persist_metrics_fn()
+
+    if run_funnel_row and hasattr(db, "put_run_funnel"):
+        try:
+            db.put_run_funnel(run_funnel_row)
+        except Exception as exc:
+            logger.warning("[step6] Failed to persist run_funnel for %s (non-fatal): %s", trade_date, exc)
 
     try:
         report = build_report_fn(
@@ -82,6 +89,21 @@ def run_publish_step(
         if p.qty > 0 and p.stop_loss_price > 0 and p.current_price > 0
         and ((p.current_price - p.stop_loss_price) / p.current_price) <= 0.015
     ]
+    funnel_line = ""
+    if run_funnel_row:
+        scanned = run_funnel_row.get("universe_symbols_with_bars") or 0
+        cands = run_funnel_row.get("scan_candidates") or 0
+        res_cnt = run_funnel_row.get("researched") or 0
+        buys = run_funnel_row.get("pm_buy") or 0
+        passed = run_funnel_row.get("gate_passed") or 0
+        queued = run_funnel_row.get("queued") or 0
+        top_blocker = run_funnel_row.get("top_blocker") or ""
+        blocker_note = f" (top blocker {top_blocker})" if top_blocker and passed == 0 else ""
+        funnel_line = (
+            f"Scanned {scanned} · {cands} candidates · {res_cnt} researched · "
+            f"{buys} BUY proposals · {passed} passed gate{blocker_note} · {queued} queued"
+        )
+
     send(AlertEvent(
         kind="DIGEST_POST_CLOSE",
         severity="INFO",
@@ -93,5 +115,6 @@ def run_publish_step(
             "drawdown_pct": nav_snap.drawdown_pct,
             "open_positions": nav_snap.open_positions,
             "near_stop": ", ".join(near_stop_syms) if near_stop_syms else "none",
+            **({"funnel_line": funnel_line} if funnel_line else {}),
         },
     ), **holiday_kw)

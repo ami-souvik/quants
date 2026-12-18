@@ -750,12 +750,16 @@ def put_gate_result(item: dict, instance_id: str | None = None) -> None:
     inst = _inst(instance_id)
     sql = """
     INSERT INTO gate_results (
-        instance_id, date, symbol, rules, outcome, failing_rules
-    ) VALUES (%s, %s, %s, %s::jsonb, %s, %s::jsonb)
+        instance_id, date, symbol, rules, outcome, failing_rules,
+        levels, structured_rules, rule_causes
+    ) VALUES (%s, %s, %s, %s::jsonb, %s, %s::jsonb, %s::jsonb, %s::jsonb, %s::jsonb)
     ON CONFLICT (instance_id, date, symbol) DO UPDATE SET
         rules = EXCLUDED.rules,
         outcome = EXCLUDED.outcome,
-        failing_rules = EXCLUDED.failing_rules;
+        failing_rules = EXCLUDED.failing_rules,
+        levels = EXCLUDED.levels,
+        structured_rules = EXCLUDED.structured_rules,
+        rule_causes = EXCLUDED.rule_causes;
     """
     with _get_connection() as conn:
         with conn.cursor() as cur:
@@ -768,6 +772,9 @@ def put_gate_result(item: dict, instance_id: str | None = None) -> None:
                     json.dumps(_serialize_for_json(item.get("rules", []))),
                     item.get("outcome", "SKIPPED"),
                     json.dumps(_serialize_for_json(item.get("failing_rules", []))),
+                    json.dumps(_serialize_for_json(item.get("levels", {}))),
+                    json.dumps(_serialize_for_json(item.get("structured_rules", []))),
+                    json.dumps(_serialize_for_json(item.get("rule_causes", {}))),
                 ),
             )
         conn.commit()
@@ -789,6 +796,36 @@ def get_gate_result(symbol: str, date_str: str | None = None, instance_id: str |
                 )
             row = cur.fetchone()
             return _serialize_for_json(row) if row else None
+
+
+def get_gate_results_since(
+    start_date: str,
+    end_date: str | None = None,
+    instance_id: str | None = None,
+) -> list[dict]:
+    """Fetch all gate_results rows for `instance_id` within [start_date, end_date]."""
+    inst = _inst(instance_id)
+    with _get_connection() as conn:
+        with conn.cursor() as cur:
+            if end_date:
+                cur.execute(
+                    """
+                    SELECT * FROM gate_results
+                    WHERE instance_id = %s AND date >= %s::date AND date <= %s::date
+                    ORDER BY date ASC, symbol ASC;
+                    """,
+                    (inst, start_date, end_date),
+                )
+            else:
+                cur.execute(
+                    """
+                    SELECT * FROM gate_results
+                    WHERE instance_id = %s AND date >= %s::date
+                    ORDER BY date ASC, symbol ASC;
+                    """,
+                    (inst, start_date),
+                )
+            return [_serialize_for_json(r) for r in cur.fetchall()]
 
 
 def put_pending_order(order: dict, instance_id: str | None = None) -> None:
@@ -925,34 +962,98 @@ def get_closed_positions(instance_id: str | None = None) -> list[dict]:
             return [_serialize_for_json(r) for r in cur.fetchall()]
 
 
-def insert_lesson(week_start: str, text: str, supporting_stats: dict, instance_id: str | None = None) -> None:
+def insert_lesson(
+    week_start: str,
+    text: str,
+    supporting_stats: dict,
+    instance_id: str | None = None,
+    lesson_hash: str | None = None,
+) -> None:
     if get_settings().dry_run:
         return
+    import hashlib
+
     inst = _inst(instance_id)
-    sql = "INSERT INTO lessons (instance_id, week_start, text, supporting_stats) VALUES (%s, %s, %s, %s::jsonb);"
+    computed_hash = lesson_hash or hashlib.sha256(f"{week_start}:{text.strip()}".encode("utf-8")).hexdigest()[:32]
+    sql = """
+    INSERT INTO lessons (instance_id, week_start, text, supporting_stats, lesson_hash, updated_at)
+    VALUES (%s, %s, %s, %s::jsonb, %s, NOW())
+    ON CONFLICT (instance_id, week_start, lesson_hash) WHERE lesson_hash IS NOT NULL
+    DO UPDATE SET
+        text = EXCLUDED.text,
+        supporting_stats = EXCLUDED.supporting_stats,
+        updated_at = NOW();
+    """
     with _get_connection() as conn:
         with conn.cursor() as cur:
-            cur.execute(sql, (inst, week_start, text, json.dumps(_serialize_for_json(supporting_stats))))
+            cur.execute(
+                sql,
+                (inst, week_start, text, json.dumps(_serialize_for_json(supporting_stats)), computed_hash),
+            )
         conn.commit()
 
 
 def get_lessons(limit: int = 10, instance_id: str | None = None) -> list[dict]:
     inst = _inst(instance_id)
-    sql = "SELECT * FROM lessons WHERE instance_id = %s ORDER BY created_at DESC LIMIT %s;"
+    sql = "SELECT * FROM lessons WHERE instance_id = %s ORDER BY week_start DESC, created_at DESC LIMIT %s;"
     with _get_connection() as conn:
         with conn.cursor() as cur:
             cur.execute(sql, (inst, limit))
             return [_serialize_for_json(r) for r in cur.fetchall()]
 
 
-def insert_rule_proposal(key: str, current_value: str, proposed_value: str, rationale: str, instance_id: str | None = None) -> None:
-    if get_settings().dry_run:
-        return
+def get_lessons_for_week(week_start: str, instance_id: str | None = None) -> list[dict]:
     inst = _inst(instance_id)
-    sql = "INSERT INTO rule_proposals (instance_id, key, current_value, proposed_value, rationale) VALUES (%s, %s, %s, %s, %s);"
+    sql = "SELECT * FROM lessons WHERE instance_id = %s AND week_start = %s::date ORDER BY id ASC;"
     with _get_connection() as conn:
         with conn.cursor() as cur:
-            cur.execute(sql, (inst, key, str(current_value), str(proposed_value), rationale))
+            cur.execute(sql, (inst, week_start))
+            return [_serialize_for_json(r) for r in cur.fetchall()]
+
+
+def insert_rule_proposal(
+    key: str,
+    current_value: str,
+    proposed_value: str,
+    rationale: str,
+    instance_id: str | None = None,
+    week_start: str | None = None,
+    proposal_hash: str | None = None,
+    evidence: dict | None = None,
+) -> None:
+    if get_settings().dry_run:
+        return
+    import hashlib
+
+    inst = _inst(instance_id)
+    ev_json = json.dumps(_serialize_for_json(evidence or {}))
+    if week_start:
+        computed_hash = proposal_hash or hashlib.sha256(
+            f"{week_start}:{key}:{current_value}:{proposed_value}".encode("utf-8")
+        ).hexdigest()[:32]
+        sql = """
+        INSERT INTO rule_proposals (
+            instance_id, week_start, proposal_hash, key, current_value,
+            proposed_value, rationale, evidence, updated_at
+        ) VALUES (%s, %s::date, %s, %s, %s, %s, %s, %s::jsonb, NOW())
+        ON CONFLICT (instance_id, week_start, proposal_hash)
+            WHERE week_start IS NOT NULL AND proposal_hash IS NOT NULL
+        DO UPDATE SET
+            rationale = EXCLUDED.rationale,
+            evidence = EXCLUDED.evidence,
+            updated_at = NOW();
+        """
+        params = (inst, week_start, computed_hash, key, str(current_value), str(proposed_value), rationale, ev_json)
+    else:
+        sql = """
+        INSERT INTO rule_proposals (
+            instance_id, key, current_value, proposed_value, rationale, evidence
+        ) VALUES (%s, %s, %s, %s, %s, %s::jsonb);
+        """
+        params = (inst, key, str(current_value), str(proposed_value), rationale, ev_json)
+    with _get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(sql, params)
         conn.commit()
 
 
@@ -1229,10 +1330,10 @@ def put_gate_evaluations(rows: list[dict], instance_id: str | None = None) -> in
     sql = """
     INSERT INTO gate_evaluations (
         instance_id, date, symbol, gate_id, gate_name, status,
-        observed, threshold, inputs, reason
+        observed, threshold, inputs, reason, value, threshold_num, cause
     ) VALUES (
         %s, %s::date, %s, %s, %s, %s,
-        %s::jsonb, %s::jsonb, %s::jsonb, %s
+        %s::jsonb, %s::jsonb, %s::jsonb, %s, %s, %s, %s
     )
     ON CONFLICT (instance_id, date, symbol, gate_id) DO UPDATE SET
         gate_name = EXCLUDED.gate_name,
@@ -1241,6 +1342,9 @@ def put_gate_evaluations(rows: list[dict], instance_id: str | None = None) -> in
         threshold = EXCLUDED.threshold,
         inputs = EXCLUDED.inputs,
         reason = EXCLUDED.reason,
+        value = EXCLUDED.value,
+        threshold_num = EXCLUDED.threshold_num,
+        cause = EXCLUDED.cause,
         created_at = NOW();
     """
     params = [
@@ -1255,6 +1359,9 @@ def put_gate_evaluations(rows: list[dict], instance_id: str | None = None) -> in
             json.dumps(_serialize_for_json(r.get("threshold", {}))),
             json.dumps(_serialize_for_json(r.get("inputs", {}))),
             str(r.get("reason", "")),
+            r.get("value"),
+            r.get("threshold_num"),
+            r.get("cause"),
         )
         for r in rows
     ]
@@ -1337,6 +1444,346 @@ def get_run_context(date_str: str, instance_id: str | None = None) -> dict | Non
             cur.execute(
                 "SELECT * FROM run_context WHERE instance_id = %s AND date = %s::date;",
                 (inst, date_str),
+            )
+            row = cur.fetchone()
+            return _serialize_for_json(row) if row else None
+
+
+# ─── Weekly Review Diagnostics (007) ─────────────────────────────────────────
+
+def put_run_funnel(item: dict, instance_id: str | None = None) -> None:
+    """Upsert one run_funnel row keyed by (instance_id, run_date)."""
+    if get_settings().dry_run:
+        return
+    inst = _inst(instance_id)
+    sql = """
+    INSERT INTO run_funnel (
+        instance_id, run_date, universe_symbols_with_bars, bars_coverage_pct,
+        bhavcopy_source, scan_candidates, scan_trigger_breakdown,
+        researched, research_failed, skipped_budget,
+        pm_buy, pm_hold, pm_other, llm_fallback_count,
+        gate_evaluated, gate_passed, queued,
+        orders_filled, orders_expired, exits_by_reason,
+        llm_cost_usd, duration_seconds, data_flags, updated_at
+    ) VALUES (
+        %s, %s::date, %s, %s,
+        %s, %s, %s::jsonb,
+        %s, %s, %s,
+        %s, %s, %s, %s,
+        %s, %s, %s,
+        %s, %s, %s::jsonb,
+        %s, %s, %s::jsonb, NOW()
+    )
+    ON CONFLICT (instance_id, run_date) DO UPDATE SET
+        universe_symbols_with_bars = EXCLUDED.universe_symbols_with_bars,
+        bars_coverage_pct = EXCLUDED.bars_coverage_pct,
+        bhavcopy_source = EXCLUDED.bhavcopy_source,
+        scan_candidates = EXCLUDED.scan_candidates,
+        scan_trigger_breakdown = EXCLUDED.scan_trigger_breakdown,
+        researched = EXCLUDED.researched,
+        research_failed = EXCLUDED.research_failed,
+        skipped_budget = EXCLUDED.skipped_budget,
+        pm_buy = EXCLUDED.pm_buy,
+        pm_hold = EXCLUDED.pm_hold,
+        pm_other = EXCLUDED.pm_other,
+        llm_fallback_count = EXCLUDED.llm_fallback_count,
+        gate_evaluated = EXCLUDED.gate_evaluated,
+        gate_passed = EXCLUDED.gate_passed,
+        queued = EXCLUDED.queued,
+        orders_filled = EXCLUDED.orders_filled,
+        orders_expired = EXCLUDED.orders_expired,
+        exits_by_reason = EXCLUDED.exits_by_reason,
+        llm_cost_usd = EXCLUDED.llm_cost_usd,
+        duration_seconds = EXCLUDED.duration_seconds,
+        data_flags = EXCLUDED.data_flags,
+        updated_at = NOW();
+    """
+    with _get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                sql,
+                (
+                    inst,
+                    item["run_date"],
+                    item.get("universe_symbols_with_bars"),
+                    item.get("bars_coverage_pct"),
+                    item.get("bhavcopy_source"),
+                    item.get("scan_candidates"),
+                    json.dumps(_serialize_for_json(item.get("scan_trigger_breakdown", {}))),
+                    item.get("researched"),
+                    item.get("research_failed"),
+                    item.get("skipped_budget"),
+                    item.get("pm_buy"),
+                    item.get("pm_hold"),
+                    item.get("pm_other"),
+                    item.get("llm_fallback_count"),
+                    item.get("gate_evaluated"),
+                    item.get("gate_passed"),
+                    item.get("queued"),
+                    item.get("orders_filled"),
+                    item.get("orders_expired"),
+                    json.dumps(_serialize_for_json(item.get("exits_by_reason", {}))),
+                    item.get("llm_cost_usd"),
+                    item.get("duration_seconds"),
+                    json.dumps(_serialize_for_json(item.get("data_flags", {}))),
+                ),
+            )
+        conn.commit()
+
+
+def get_run_funnel_range(start_date: str, end_date: str, instance_id: str | None = None) -> list[dict]:
+    inst = _inst(instance_id)
+    sql = """
+    SELECT * FROM run_funnel
+    WHERE instance_id = %s AND run_date >= %s::date AND run_date <= %s::date
+    ORDER BY run_date ASC;
+    """
+    with _get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(sql, (inst, start_date, end_date))
+            return [_serialize_for_json(r) for r in cur.fetchall()]
+
+
+def get_gate_evaluations_range(start_date: str, end_date: str, instance_id: str | None = None) -> list[dict]:
+    inst = _inst(instance_id)
+    sql = """
+    SELECT * FROM gate_evaluations
+    WHERE instance_id = %s AND date >= %s::date AND date <= %s::date
+    ORDER BY date ASC, symbol ASC, gate_id ASC;
+    """
+    with _get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(sql, (inst, start_date, end_date))
+            return [_serialize_for_json(r) for r in cur.fetchall()]
+
+
+def get_research_reports_range(start_date: str, end_date: str, instance_id: str | None = None) -> list[dict]:
+    inst = _inst(instance_id)
+    sql = """
+    SELECT * FROM research_reports
+    WHERE instance_id = %s AND date >= %s::date AND date <= %s::date
+    ORDER BY date ASC, symbol ASC;
+    """
+    with _get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(sql, (inst, start_date, end_date))
+            return [_serialize_for_json(r) for r in cur.fetchall()]
+
+
+def get_watchlist_range(start_date: str, end_date: str, instance_id: str | None = None) -> list[dict]:
+    inst = _inst(instance_id)
+    sql = """
+    SELECT * FROM watchlist_entries
+    WHERE instance_id = %s AND date >= %s::date AND date <= %s::date
+    ORDER BY date ASC, score DESC, symbol ASC;
+    """
+    with _get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(sql, (inst, start_date, end_date))
+            return [_serialize_for_json(r) for r in cur.fetchall()]
+
+
+def get_pending_orders_range(start_date: str, end_date: str, instance_id: str | None = None) -> list[dict]:
+    inst = _inst(instance_id)
+    sql = """
+    SELECT * FROM pending_orders
+    WHERE instance_id = %s AND created_date >= %s::date AND created_date <= %s::date
+    ORDER BY created_date ASC, symbol ASC;
+    """
+    with _get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(sql, (inst, start_date, end_date))
+            return [_serialize_for_json(r) for r in cur.fetchall()]
+
+
+def get_alerts_range(start_date: str, end_date: str, instance_id: str | None = None) -> list[dict]:
+    inst = _inst(instance_id)
+    sql = """
+    SELECT * FROM alerts
+    WHERE instance_id = %s
+      AND created_at >= %s::date
+      AND created_at < (%s::date + INTERVAL '1 day')
+    ORDER BY created_at ASC;
+    """
+    with _get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(sql, (inst, start_date, end_date))
+            return [_serialize_for_json(r) for r in cur.fetchall()]
+
+
+def get_daily_reports_range(start_date: str, end_date: str, instance_id: str | None = None) -> list[dict]:
+    inst = _inst(instance_id)
+    sql = """
+    SELECT run_date, started_at, completed_at, duration_seconds, macro, summary, run_errors
+    FROM daily_reports
+    WHERE instance_id = %s AND run_date >= %s::date AND run_date <= %s::date
+    ORDER BY run_date ASC;
+    """
+    with _get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(sql, (inst, start_date, end_date))
+            return [_serialize_for_json(r) for r in cur.fetchall()]
+
+
+def get_run_contexts_range(start_date: str, end_date: str, instance_id: str | None = None) -> list[dict]:
+    inst = _inst(instance_id)
+    sql = """
+    SELECT * FROM run_context
+    WHERE instance_id = %s AND date >= %s::date AND date <= %s::date
+    ORDER BY date ASC;
+    """
+    with _get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(sql, (inst, start_date, end_date))
+            return [_serialize_for_json(r) for r in cur.fetchall()]
+
+
+def get_bhavcopy_ingest_logs_range(start_date: str, end_date: str) -> list[dict]:
+    sql = """
+    SELECT * FROM bhavcopy_ingest_log
+    WHERE trade_date >= %s::date AND trade_date <= %s::date
+    ORDER BY trade_date ASC;
+    """
+    with _get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(sql, (start_date, end_date))
+            return [_serialize_for_json(r) for r in cur.fetchall()]
+
+
+def get_bhavcopy_bars_after_date(
+    symbols: list[str],
+    start_date: str,
+    end_date: str | None = None,
+) -> list[dict]:
+    if not symbols:
+        return []
+    syms = [s.upper() for s in symbols]
+    with _get_connection() as conn:
+        with conn.cursor() as cur:
+            if end_date:
+                cur.execute(
+                    """
+                    SELECT trade_date::text AS date, symbol, series, open, high, low, close, volume, deliv_pct
+                    FROM bhavcopy_bars
+                    WHERE symbol = ANY(%s::text[])
+                      AND trade_date > %s::date
+                      AND trade_date <= %s::date
+                      AND series IN ('EQ', 'BE')
+                    ORDER BY symbol ASC, trade_date ASC, (series = 'EQ') DESC;
+                    """,
+                    (syms, start_date, end_date),
+                )
+            else:
+                cur.execute(
+                    """
+                    SELECT trade_date::text AS date, symbol, series, open, high, low, close, volume, deliv_pct
+                    FROM bhavcopy_bars
+                    WHERE symbol = ANY(%s::text[])
+                      AND trade_date > %s::date
+                      AND series IN ('EQ', 'BE')
+                    ORDER BY symbol ASC, trade_date ASC, (series = 'EQ') DESC;
+                    """,
+                    (syms, start_date),
+                )
+            return [_serialize_for_json(r) for r in cur.fetchall()]
+
+
+def put_weekly_report(report: dict, instance_id: str | None = None) -> None:
+    """Upsert a weekly_reports row keyed by (instance_id, week_start)."""
+    if get_settings().dry_run:
+        return
+    inst = _inst(instance_id)
+    sql = """
+    INSERT INTO weekly_reports (
+        instance_id, week_start, week_end, version, status,
+        stats, funnel, blockers, sensitivity, near_misses,
+        agents, data_health, performance, config_snapshot, config_diff,
+        regime, findings, narrative, report_md, updated_at
+    ) VALUES (
+        %s, %s::date, %s::date, %s, %s,
+        %s::jsonb, %s::jsonb, %s::jsonb, %s::jsonb, %s::jsonb,
+        %s::jsonb, %s::jsonb, %s::jsonb, %s::jsonb, %s::jsonb,
+        %s::jsonb, %s::jsonb, %s::jsonb, %s, NOW()
+    )
+    ON CONFLICT (instance_id, week_start) DO UPDATE SET
+        week_end = EXCLUDED.week_end,
+        version = EXCLUDED.version,
+        status = EXCLUDED.status,
+        stats = EXCLUDED.stats,
+        funnel = EXCLUDED.funnel,
+        blockers = EXCLUDED.blockers,
+        sensitivity = EXCLUDED.sensitivity,
+        near_misses = EXCLUDED.near_misses,
+        agents = EXCLUDED.agents,
+        data_health = EXCLUDED.data_health,
+        performance = EXCLUDED.performance,
+        config_snapshot = EXCLUDED.config_snapshot,
+        config_diff = EXCLUDED.config_diff,
+        regime = EXCLUDED.regime,
+        findings = EXCLUDED.findings,
+        narrative = EXCLUDED.narrative,
+        report_md = EXCLUDED.report_md,
+        updated_at = NOW();
+    """
+    with _get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                sql,
+                (
+                    inst,
+                    report["week_start"],
+                    report["week_end"],
+                    str(report.get("version", "2.0")),
+                    str(report.get("status", "COMPLETE")),
+                    json.dumps(_serialize_for_json(report.get("stats", {}))),
+                    json.dumps(_serialize_for_json(report.get("funnel", {}))),
+                    json.dumps(_serialize_for_json(report.get("blockers", {}))),
+                    json.dumps(_serialize_for_json(report.get("sensitivity", {}))),
+                    json.dumps(_serialize_for_json(report.get("near_misses", {}))),
+                    json.dumps(_serialize_for_json(report.get("agents", {}))),
+                    json.dumps(_serialize_for_json(report.get("data_health", {}))),
+                    json.dumps(_serialize_for_json(report.get("performance", {}))),
+                    json.dumps(_serialize_for_json(report.get("config_snapshot", {}))),
+                    json.dumps(_serialize_for_json(report.get("config_diff", {}))),
+                    json.dumps(_serialize_for_json(report.get("regime", {}))),
+                    json.dumps(_serialize_for_json(report.get("findings", []))),
+                    json.dumps(_serialize_for_json(report.get("narrative"))) if report.get("narrative") is not None else None,
+                    str(report.get("report_md", "")),
+                ),
+            )
+        conn.commit()
+
+
+def get_weekly_report(week_start: str | None = None, instance_id: str | None = None) -> dict | None:
+    """Fetch a weekly_reports row (latest if week_start is omitted)."""
+    inst = _inst(instance_id)
+    with _get_connection() as conn:
+        with conn.cursor() as cur:
+            if week_start:
+                cur.execute(
+                    "SELECT * FROM weekly_reports WHERE instance_id = %s AND week_start = %s::date LIMIT 1;",
+                    (inst, week_start),
+                )
+            else:
+                cur.execute(
+                    "SELECT * FROM weekly_reports WHERE instance_id = %s ORDER BY week_start DESC LIMIT 1;",
+                    (inst,),
+                )
+            row = cur.fetchone()
+            return _serialize_for_json(row) if row else None
+
+
+def get_previous_weekly_report(before_week_start: str, instance_id: str | None = None) -> dict | None:
+    inst = _inst(instance_id)
+    with _get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT * FROM weekly_reports
+                WHERE instance_id = %s AND week_start < %s::date
+                ORDER BY week_start DESC LIMIT 1;
+                """,
+                (inst, before_week_start),
             )
             row = cur.fetchone()
             return _serialize_for_json(row) if row else None

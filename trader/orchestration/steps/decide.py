@@ -84,6 +84,14 @@ def run_decide_step(
         score_total = float(sc_out.get("weighted_total", 0.0))
         score_label = str(sc_out.get("label", "Avoid for now"))
 
+        pm_samples_list = list(state.get("pm_samples", []) or [])
+        pm_sample_details_list = list(state.get("pm_sample_details", []) or [])
+        state_errors = list(state.get("errors", []) or [])
+        fallback_count = sum(
+            1
+            for err in state_errors
+            if any(tok in str(err).lower() for tok in ("schema invalid", "fallback"))
+        )
         res.research_records.append({
             "date": trade_date,
             "symbol": ticker,
@@ -98,6 +106,13 @@ def run_decide_step(
                 "fundamentals": state.get("fundamentals_output"),
                 "bull_bear": state.get("bull_bear_output"),
                 "pm": pm_out,
+                "pm_samples": pm_samples_list,
+                "pm_sample_details": pm_sample_details_list,
+                "scorecard_total": score_total,
+                "errors": state_errors,
+                "skip_reason": state.get("skip_reason"),
+                "tokens_used": state.get("tokens_used") or {},
+                "llm_fallback_count": fallback_count,
             },
         })
 
@@ -241,6 +256,61 @@ def run_decide_step(
         for c in candidates
         if ((ticker_states.get(c.symbol, {}).get("pm_output") or {}).get("decision") == "BUY")
     )
+    pm_hold_count = sum(
+        1
+        for c in candidates
+        if ((ticker_states.get(c.symbol, {}).get("pm_output") or {}).get("decision") == "HOLD")
+    )
+    pm_other_count = sum(
+        1
+        for c in candidates
+        if (
+            (ticker_states.get(c.symbol, {}).get("pm_output") or {}).get("decision")
+            not in (None, "", "BUY", "HOLD")
+        )
+    )
+    skipped_budget_count = sum(
+        1 for c in candidates if ticker_states.get(c.symbol, {}).get("skip_reason") == "BUDGET"
+    )
+    research_failed_count = sum(
+        1
+        for c in candidates
+        if ticker_states.get(c.symbol, {}).get("skip_reason") != "BUDGET"
+        and ticker_states.get(c.symbol, {}).get("pm_output") is None
+        and bool(ticker_states.get(c.symbol, {}).get("errors"))
+    )
+    llm_fallback_count = sum(
+        1
+        for c in candidates
+        for err in (ticker_states.get(c.symbol, {}).get("errors") or [])
+        if any(tok in str(err).lower() for tok in ("schema invalid", "fallback"))
+    )
+    trigger_breakdown: dict[str, int] = {}
+    for c in candidates:
+        tl = (c.trigger or "").lower()
+        if "breakout" in tl:
+            trigger_breakdown["breakout"] = trigger_breakdown.get("breakout", 0) + 1
+        elif "volume surge" in tl:
+            trigger_breakdown["volume_surge"] = trigger_breakdown.get("volume_surge", 0) + 1
+        elif "news catalyst" in tl:
+            trigger_breakdown["news_catalyst"] = trigger_breakdown.get("news_catalyst", 0) + 1
+        elif "fallback" in tl:
+            trigger_breakdown["fallback_seed"] = trigger_breakdown.get("fallback_seed", 0) + 1
+        else:
+            trigger_breakdown["other"] = trigger_breakdown.get("other", 0) + 1
+    asm_unknown_count = sum(
+        1
+        for gr in res.gate_results
+        for ev in gr.evaluations
+        if ev.gate_id == "G3" and ev.status == "UNKNOWN"
+    )
+    event_unknown_count = sum(
+        1
+        for gr in res.gate_results
+        for ev in gr.evaluations
+        if ev.gate_id == "G10" and ev.status == "UNKNOWN"
+    )
+
     funnel = compute_gate_funnel_counts(
         scanned_count=scanned_count or len(candidates),
         candidates_count=len(candidates),
@@ -250,6 +320,17 @@ def run_decide_step(
         queued_count=len(res.selected_orders),
         gate_results=res.gate_results,
     )
+    funnel.update({
+        "pm_buy": buy_proposals_count,
+        "pm_hold": pm_hold_count,
+        "pm_other": pm_other_count,
+        "research_failed": research_failed_count,
+        "skipped_budget": skipped_budget_count,
+        "llm_fallback_count": llm_fallback_count,
+        "scan_trigger_breakdown": trigger_breakdown,
+        "asm_unknown_count": asm_unknown_count,
+        "event_unknown_count": event_unknown_count,
+    })
     res.funnel = funnel
     logger.info(format_funnel_summary(funnel))
 
