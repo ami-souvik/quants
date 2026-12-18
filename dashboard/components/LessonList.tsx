@@ -10,7 +10,7 @@ export function LessonList({ lessons }: Props) {
     return (
       <EmptyState
         title="NO LESSONS YET"
-        description="Weekly review lessons appear after Saturday 10:00 IST runs"
+        description="Weekly review lessons appear after Saturday 10:13 IST runs"
       />
     );
   }

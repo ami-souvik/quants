@@ -1019,6 +1019,49 @@ export async function getReviewSummary(): Promise<import("@/lib/api").ReviewSumm
     }
   }
 
+  let weeklyReport: import("@/lib/api").WeeklyReportSnapshot | null = null;
+  try {
+    const wrRes = await pool.query(
+      `SELECT week_start::text, week_end::text, version, status,
+              stats, funnel, blockers, sensitivity, near_misses,
+              agents, data_health, performance, config_snapshot, config_diff,
+              regime, findings, narrative, report_md, updated_at
+       FROM weekly_reports
+       WHERE instance_id = $1
+       ORDER BY week_start DESC
+       LIMIT 1`,
+      [INSTANCE_ID]
+    );
+    const wr = wrRes.rows[0];
+    if (wr) {
+      weeklyReport = {
+        week_start: String(wr.week_start),
+        week_end: String(wr.week_end),
+        version: String(wr.version ?? "2.0"),
+        status: String(wr.status ?? "COMPLETE"),
+        stats: wr.stats ?? {},
+        funnel: wr.funnel ?? {},
+        blockers: wr.blockers ?? {},
+        sensitivity: wr.sensitivity ?? {},
+        near_misses: wr.near_misses ?? {},
+        agents: wr.agents ?? {},
+        data_health: wr.data_health ?? {},
+        performance: wr.performance ?? {},
+        config_snapshot: wr.config_snapshot ?? {},
+        config_diff: wr.config_diff ?? {},
+        regime: wr.regime ?? {},
+        findings: Array.isArray(wr.findings) ? wr.findings : [],
+        narrative: wr.narrative ?? null,
+        report_md: String(wr.report_md ?? ""),
+        updated_at:
+          wr.updated_at instanceof Date ? wr.updated_at.toISOString() : wr.updated_at ?? null,
+      };
+    }
+  } catch {
+    // Migration 007 may not be applied yet — keep rendering review safely.
+    weeklyReport = null;
+  }
+
   return {
     closed_trades: n,
     sample_target: 50,
@@ -1046,6 +1089,7 @@ export async function getReviewSummary(): Promise<import("@/lib/api").ReviewSumm
       decided_at:
         r.decided_at instanceof Date ? r.decided_at.toISOString() : r.decided_at,
     })),
+    weekly_report: weeklyReport,
   };
 }
 

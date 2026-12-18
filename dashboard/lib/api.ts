@@ -541,8 +541,31 @@ export interface RuleProposalItem {
   proposed_value: string;
   rationale: string;
   status: "PENDING" | "APPROVED" | "REJECTED" | string;
+  evidence?: Record<string, unknown>;
   created_at?: string | null;
   decided_at?: string | null;
+}
+
+export interface WeeklyReportSnapshot {
+  week_start: string;
+  week_end: string;
+  version: string;
+  status: string;
+  stats: Record<string, unknown>;
+  funnel: Record<string, unknown>;
+  blockers: Record<string, unknown>;
+  sensitivity: Record<string, unknown>;
+  near_misses: Record<string, unknown>;
+  agents: Record<string, unknown>;
+  data_health: Record<string, unknown>;
+  performance: Record<string, unknown>;
+  config_snapshot: Record<string, unknown>;
+  config_diff: Record<string, unknown>;
+  regime: Record<string, unknown>;
+  findings: Array<Record<string, unknown>>;
+  narrative?: { generated?: boolean; label?: string; model?: string; text?: string } | null;
+  report_md?: string;
+  updated_at?: string | null;
 }
 
 export interface ReviewSummaryResponse {
@@ -554,6 +577,7 @@ export interface ReviewSummaryResponse {
   nifty_return_pct: number;
   lessons: LessonItem[];
   proposals: RuleProposalItem[];
+  weekly_report: WeeklyReportSnapshot | null;
 }
 
 
