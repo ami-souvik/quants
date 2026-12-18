@@ -98,11 +98,23 @@ def build_message(event: AlertEvent, dashboard_base_url: str = "") -> dict[str, 
         lines.append(
             f"Open: {p.get('open_positions', 0)} | Near stop (≤1.5%): {p.get('near_stop', 'none')}"
         )
+        if p.get("funnel_line"):
+            lines.append(str(p["funnel_line"]))
     elif event.kind == "WEEKLY_REVIEW":
+        if p.get("verdict"):
+            lines.append(f"*{p['verdict']}*")
+        if p.get("funnel_line"):
+            lines.append(str(p["funnel_line"]))
+        for f_line in (p.get("top_findings") or [])[:3]:
+            lines.append(f"• {str(f_line)[:180]}")
+        nifty_w = p.get("nifty_week_return_pct")
+        nifty_txt = f"{nifty_w:+.2f}%" if isinstance(nifty_w, (int, float)) else "n/a"
         lines.append(
-            f"Closed trades: {p.get('closed_trades', 0)}/50 | Hit rate: {p.get('hit_rate_pct', 0):.1f}% | "
-            f"Proposals waiting: {p.get('pending_proposals', 0)}"
+            f"Week: NAV {p.get('week_return_pct', 0):+.2f}% vs Nifty {nifty_txt} | "
+            f"Closed: {p.get('closed_trades', 0)}/50 | Proposals: {p.get('pending_proposals', 0)}"
         )
+        if p.get("eval_clock_label"):
+            lines.append(f"Clock: {p['eval_clock_label']}")
         if base:
             lines.append(f"Review: {base}/review")
     else:
