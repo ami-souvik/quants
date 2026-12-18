@@ -2,6 +2,7 @@
 
 import { useEffect, useState, useCallback } from "react";
 import { Card, EmptyState, PageHeader } from "@polaris-frame/ui";
+import { DateNavButtons } from "@/components/DateNavButtons";
 import { useSelectedDate } from "@/lib/date-state";
 import {
   api,
@@ -337,6 +338,7 @@ export default function LogsPage() {
       <PageHeader
         title="Run Logs"
         subtitle="Each row is one completed run · stored in Supabase · click to view full log"
+        actions={<DateNavButtons />}
       />
 
       {/* Day-level summary strip */}

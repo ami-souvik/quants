@@ -11,6 +11,7 @@ import {
   TableHeader,
   TableRow,
 } from "@polaris-frame/ui";
+import { DateNavButtons } from "@/components/DateNavButtons";
 import { StatTile } from "@/components/StatTile";
 import { StatusChip } from "@/components/StatusChip";
 import { getServerSelectedDate } from "@/lib/server-date";
@@ -52,12 +53,15 @@ export default async function WatchlistPage() {
             : "Pre-market / post-close candidate scan"
         }
         actions={
-          <Link
-            href="/report"
-            className="inline-flex min-h-[44px] items-center border border-black/[0.15] px-4 text-[13px] font-medium text-[#101010] hover:bg-[#f7f7f7]"
-          >
-            View Report →
-          </Link>
+          <div className="flex flex-wrap items-center gap-2">
+            <DateNavButtons />
+            <Link
+              href="/report"
+              className="inline-flex min-h-[44px] items-center border border-black/[0.15] px-4 text-[13px] font-medium text-[#101010] hover:bg-[#f7f7f7]"
+            >
+              View Report →
+            </Link>
+          </div>
         }
       />
 

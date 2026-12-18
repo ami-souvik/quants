@@ -15,6 +15,7 @@ import {
   TableRow,
 } from "@polaris-frame/ui";
 import { AgentOutputsGrid } from "@/components/AgentOutputsGrid";
+import { DateNavButtons } from "@/components/DateNavButtons";
 import { StatTile } from "@/components/StatTile";
 import { useSelectedDate } from "@/lib/date-state";
 import {
@@ -268,12 +269,15 @@ export default function ReportPage() {
         }
         subtitle={`Execution health, macro context, costs, and per-ticker trace for ${date}`}
         actions={
-          <Link
-            href="/watchlist"
-            className="inline-flex min-h-[44px] items-center border border-black/[0.15] px-4 text-[13px] font-medium text-[#101010] hover:bg-[#f7f7f7]"
-          >
-            View Watchlist →
-          </Link>
+          <div className="flex flex-wrap items-center gap-2">
+            <DateNavButtons />
+            <Link
+              href="/watchlist"
+              className="inline-flex min-h-[44px] items-center border border-black/[0.15] px-4 text-[13px] font-medium text-[#101010] hover:bg-[#f7f7f7]"
+            >
+              View Watchlist →
+            </Link>
+          </div>
         }
       />
 
