@@ -13,7 +13,7 @@ The dashboard is a Next.js 14 App Router app styled with `@polaris-frame/ui` (`A
 | `/watchlist` | Daily scan candidates, run funnel & gate blocks, scores, autopilot status | `watchlist_entries`, `run_context` | None | `FLAT` |
 | `/stock/[symbol]` | Deep dive: thesis, levels, 6-bar scorecard, expandable 14-rule gate breakdown, agent research & debate | `research_reports`, `gate_results`, `gate_evaluations`, `watchlist_entries` | None | `FLAT` |
 | `/decisions` | Legacy per-agent debate view (removed from primary nav; content now on `/stock/[symbol]` and `/report`) | `decisions`, `trades` | None | Empty state |
-| `/review` | Closed-trade stats vs Nifty, lessons, rule proposals | `positions`, `lessons`, `rule_proposals`, `nav_history` | `POST /api/review/proposals/[id]/decision` | `NO LESSONS YET` |
+| `/review` | Weekly diagnostic report: verdict banner, Copy analysis JSON, findings & separate engineering actions, funnel bars, data-vs-strategy blocker table, sensitivity, counterfactual near-misses, agent behaviour, data health, performance vs Nifty 50, evaluation clock, config diff, deduplicated lessons, rule proposals | `weekly_reports`, `positions`, `lessons`, `rule_proposals`, `nav_history` | `POST /api/review/proposals/[id]/decision` | Per-panel empty states |
 | `/metrics` | Sharpe, Sortino, drawdown, benchmarks, agent hit rate | `portfolio_metrics`, `nav_history` | None | Empty state |
 | `/logs` | Structured run logs | `daily_logs` | None | Empty state |
 | `/report` | Daily run report & macro summary | `daily_reports` | None | Empty state |

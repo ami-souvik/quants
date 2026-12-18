@@ -30,6 +30,8 @@ Every table is scoped by `instance_id` (default `'main'`).
 | `bhavcopy_ingest_log` | `upsert_bhavcopy_bars` | Coverage & SHA-256 audit | `trade_date` | `005_bhavcopy_bars.sql` |
 | `gate_evaluations` | Step 5 (`decide.py`) | Audit queries, `v_gate_failures_7d`, `v_g6_detail` | `(instance_id, date, symbol, gate_id)` | `006_gate_evaluations_and_run_context.sql` |
 | `run_context` | Step 6 / Runner | Audit queries, funnel & effective rules snapshot | `(instance_id, date)` | `006_gate_evaluations_and_run_context.sql` |
+| `run_funnel` | Step 6 (`publish.py`) | Weekly review funnel & health modules | `(instance_id, run_date)` | `007_weekly_review_diagnostics.sql` |
+| `weekly_reports` | `weekly_review.py` | Dashboard `/review`, Slack digest, config diff | `(instance_id, week_start)` | `007_weekly_review_diagnostics.sql` |
 
 ## Migrations
 
@@ -39,6 +41,7 @@ Every table is scoped by `instance_id` (default `'main'`).
 4. `supabase/migrations/004_wallet.sql` — Persistent `wallet_transactions` audit ledger per `instance_id`.
 5. `supabase/migrations/005_bhavcopy_bars.sql` — Shared `bhavcopy_bars` OHLCV + delivery store and `bhavcopy_ingest_log` audit table.
 6. `supabase/migrations/006_gate_evaluations_and_run_context.sql` — Per-gate `gate_evaluations` table, `run_context` snapshot table, and read-only views `v_gate_failures_7d` & `v_g6_detail`.
+7. `supabase/migrations/007_weekly_review_diagnostics.sql` — `run_funnel`, `weekly_reports`, additive structured values/levels/cause on `gate_results` & `gate_evaluations`, and idempotency hash columns on `lessons` & `rule_proposals`.
 
 ## Where in code
 - [schema.sql](file:///Users/macbookair/Documents/projects/quants/supabase/schema.sql)

@@ -50,6 +50,15 @@
 | `BHAVCOPY_LOOKBACK_DAYS` | `300` | Discovery | No | `settings.py`, `runtime.py` | `.env`, Actions |
 | `BHAVCOPY_POLL_ATTEMPTS` | `1` | Discovery | No | `settings.py`, `runtime.py` | `.env`, Actions |
 | `BHAVCOPY_POLL_INTERVAL_SECONDS` | `0.0` | Discovery | No | `settings.py`, `runtime.py` | `.env`, Actions |
+| `WEEKLY_REVIEW_LLM_NARRATIVE` | `false` | Weekly Review | No | `settings.py`, `weekly_review.py`, `review/renderer.py` | `.env`, Actions |
+| `WEEKLY_REVIEW_NARRATIVE_MODEL` | `google/gemini-2.5-flash` | Weekly Review | No | `settings.py`, `weekly_review.py`, `review/renderer.py` | `.env`, Actions |
+| `WEEK_END` | today IST | Runtime | No | `weekly_review.py` | CLI / backfill |
+
+## Canonical Schedule (IST)
+- **Pre-market digest**: `08:23` Mon–Fri
+- **Post-close pipeline**: `18:15` Mon–Fri
+- **Watchdog**: `19:37` Mon–Fri
+- **Weekly review**: `10:13` Sat (`43 4 * * 6` UTC in `.github/workflows/weekly_review.yml`, `13 10 * * 6` in `dashboard/vercel.json`)
 
 ## Where in code
 - [settings.py](file:///Users/macbookair/Documents/projects/quants/trader/config/settings.py)

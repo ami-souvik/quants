@@ -35,7 +35,7 @@ The system runs on a **serverless** stack — **Vercel** (Next.js 14 dashboard, 
 | **3. Research** | LLM Agents (LangGraph) | Sequential per-candidate graph: Restriction & Quiet checks → `NewsSentimentAgent` → `TechnicalAgent` → `FundamentalsAgent` → `BullBearAgent` → `PortfolioManagerAgent` → `ScorecardAgent` → `CostGuard` → `PersistPostgres`. |
 | **4. Levels & Sizing** | Deterministic Python | Computes entry zone (nearest support / breakout retest), ATR or swing-low stop, Target 1 & Target 2, net R:R after ~28 bps round-trip costs, and share quantity `floor(capital × risk% ÷ (entry_high − stop))`. |
 | **5. Paper Engine & Gate** | Deterministic Python | Evaluates rules **G1–G14**, ranks survivors by score then net R:R, queues top picks into `pending_orders`, fills at next open (+3 bps), debits/credits `PaperWallet`, and enforces stop/target/time exits daily. |
-| **6. Weekly Review** | LLM + Deterministic Code | Calculates hit rate, average R, benchmark comparison vs Nifty 50, writes up to 5 advisory lessons, and proposes whitelisted rule adjustments (`MIN_RR`, `MIN_SCORE`, `EVENT_WINDOW_DAYS`, `STOP_METHOD`) requiring manual approval on `/review`. |
+| **6. Weekly Review** | Deterministic Python *(optional LLM narrative off by default)* | Saturday 10:13 IST diagnostic report: pipeline funnel, data-vs-strategy gate blockers, threshold sensitivity, counterfactual near-miss replays, agent behaviour, data health, market regime, NAV vs Nifty 50, evaluation clock, config diff, deduplicated lessons, and whitelisted rule proposals (`MIN_RR`, `MIN_SCORE`, `EVENT_WINDOW_DAYS`, `STOP_METHOD`) requiring manual approval on `/review`. |
 
 ---
 

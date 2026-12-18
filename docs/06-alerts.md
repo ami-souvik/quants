@@ -18,9 +18,9 @@ All alerts are deterministic Block Kit messages prefixed with `PAPER Â· <date> Â
 | `WEEKLY_LOSS_BRAKE` | URGENT | Weekly loss exceeded 3% of NAV | `steps/mark.py` | `{inst}:WEEKLY_LOSS_BRAKE:{date}:PORTFOLIO` | Entries paused until Monday |
 | `DATA_STALE` | URGENT | Reference bar missing for `trade_date` | `steps/preflight.py` | `{inst}:DATA_STALE:{date}:PORTFOLIO` | Check yfinance; rerun once fresh |
 | `GATE_DATA_UNKNOWN` | URGENT | >30% of gated candidates have any `UNKNOWN` gate | `orchestration/runner.py` | `{inst}:GATE_DATA_UNKNOWN:{date}:PORTFOLIO` | Inspect failing lookup (ASM/GSM, calendar, etc.) |
-| `DIGEST_POST_CLOSE` | INFO | End of 16:30 IST post-close run | `steps/publish.py` | `{inst}:DIGEST_POST_CLOSE:{date}:PORTFOLIO` | Review NAV & near-stop names |
-| `DIGEST_PRE_MARKET` | INFO | 08:30 IST pre-market digest | `pre_market.py` | `{inst}:DIGEST_PRE_MARKET:{date}:PORTFOLIO` | Review queued orders for open |
-| `WEEKLY_REVIEW` | INFO | Saturday 10:00 IST review | `weekly_review.py` | `{inst}:WEEKLY_REVIEW:{date}:PORTFOLIO` | Check `/review` for proposals |
+| `DIGEST_POST_CLOSE` | INFO | End of 18:15 IST post-close run | `steps/publish.py` | `{inst}:DIGEST_POST_CLOSE:{date}:PORTFOLIO` | Review NAV, near-stop names & daily funnel line |
+| `DIGEST_PRE_MARKET` | INFO | 08:23 IST pre-market digest | `pre_market.py` | `{inst}:DIGEST_PRE_MARKET:{date}:PORTFOLIO` | Review queued orders for open |
+| `WEEKLY_REVIEW` | INFO | Saturday 10:13 IST diagnostic review | `weekly_review.py` | `{inst}:WEEKLY_REVIEW:{date}:PORTFOLIO` | Verdict, funnel, top 3 findings, NAV vs Nifty, evaluation clock; check `/review` |
 | `RUN_FAILED` | URGENT | Job error or >5 missed days | `daily_run.py`, `pre_market.py`, `weekly_review.py`, `runner.py` | `{inst}:RUN_FAILED:{date}:PORTFOLIO` | Inspect `/logs` or Actions logs |
 | `ROLLUP_ALERTS` | INFO | >8 alerts in one batch | `alerts/slack.py` | `{inst}:ROLLUP_ALERTS:{date}:PORTFOLIO` | Inspect `/alerts` or Portfolio |
 | `TEST_ALERT` | INFO | Manual test button / API | `alerts/slack.py` | `{inst}:TEST_ALERT:{date}:PORTFOLIO` | Confirms webhook connectivity |

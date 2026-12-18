@@ -49,7 +49,7 @@ IS_MOCK=true INSTANCE_ID=mock TRADE_DATE=2026-06-03 .venv/bin/python -m trader.d
 
 ---
 
-## Step 5: Run Weekly Review (Saturday 10:00 IST job)
+## Step 5: Run Weekly Review (Saturday 10:13 IST job)
 
 Computes closed-trade stats, writes advisory lessons, and generates any whitelisted rule proposals:
 

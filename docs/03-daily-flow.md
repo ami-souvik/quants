@@ -13,7 +13,7 @@
 | **3. Mark to Market** | `trader/orchestration/steps/mark.py` | Open `positions`, holding close prices | `nav_history` | `CIRCUIT_BREAKER`, `WEEKLY_LOSS_BRAKE` |
 | **4. Discover & Research** | `trader/orchestration/runner.py`, `graph.py` | `nse500.csv`, OHLCV, RSS news, FII/DII | `decisions` | — |
 | **5. Levels, Gate, Queue** | `levels/calculator.py`, `autopilot/gate.py` | Research outputs, ledger, `calendar.py`, `restrictions.py` | `gate_results`, `pending_orders` (`QUEUED`) | — |
-| **6. Publish** | `runner.py`, `storage/report.py`, `alerts/slack.py` | Run state, ledger, metrics | `research_reports`, `watchlist_entries`, `daily_reports`, `portfolio_metrics` | `DIGEST_POST_CLOSE` |
+| **6. Publish** | `runner.py`, `steps/publish.py`, `storage/report.py`, `alerts/slack.py` | Run state, ledger, metrics, funnel | `research_reports`, `watchlist_entries`, `run_funnel`, `daily_reports`, `portfolio_metrics` | `DIGEST_POST_CLOSE` (includes daily funnel line) |
 
 ## Failure, Reruns & Catch-Up
 

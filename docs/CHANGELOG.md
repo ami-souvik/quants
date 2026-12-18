@@ -25,3 +25,25 @@ Verified against commit `36c895b` (with uncommitted holiday/Slack fixes in worki
 | I | No Slack events emitted from post-close run | **Partially open** | `runner.py` emits `FILL_BUY`, `ORDER_EXPIRED`, `STOP_HIT`, `TARGET_HIT`, `TIME_EXIT`, `DIGEST_POST_CLOSE`; missing `CIRCUIT_BREAKER`, `WEEKLY_LOSS_BRAKE`, `DATA_STALE`, `RUN_FAILED`. |
 | J | `is_restricted` hard-coded `False` | **Confirmed open** | `runner.py:597,731` pass `is_restricted=False`. |
 | K | Stale docs (`CLAUDE.md`, `daily_run.py` docstring) | **Confirmed open** | `daily_run.py` docstring still says ECS Fargate / 17:00 IST / S3; `CLAUDE.md` describes Docker/Redis/DynamoDB/ECS. |
+
+---
+
+## Weekly Review v2 Diagnostic Pass (Phase 0 baseline)
+
+Verified against commit `16c31bb` (`main`). Note: migration `006_gate_evaluations_and_run_context.sql` already exists (added in `57434b0`), so new additive migration is `007_weekly_review_diagnostics.sql`.
+
+### Baseline checks
+- `pytest`: **280 passed** in 1.72s (`.venv/bin/pytest trader/tests -q`)
+- `ruff check trader`: **61 pre-existing errors** (unused imports, ambiguous `l` loop vars)
+- `dashboard`: `npm run type-check`, `npm run lint` (0 warnings/errors), `npm run build` (12/12 static pages) all **passed**
+
+### Section 3 gap re-verification (1–6)
+
+| # | Finding | Status at start | Evidence |
+| --- | --- | --- | --- |
+| 1 | Re-running `weekly_review` inserts duplicate `lessons` and `rule_proposals` rows | **Confirmed open** | `trader/storage/postgres.py:958-966` (`insert_lesson`) and `978-986` (`insert_rule_proposal`) perform plain `INSERT` with no hash key or `ON CONFLICT`. Only `alerts` has `dedupe_key`. |
+| 2 | Proposal generator only implements `MIN_SCORE` and `MIN_RR`, though four keys are whitelisted | **Confirmed open** | `trader/config/rules.py:24-29` whitelists `MIN_RR`, `MIN_SCORE`, `EVENT_WINDOW_DAYS`, `STOP_METHOD`; `trader/review/analyzer.py:113-140` only emits `MIN_SCORE` and `MIN_RR`. |
+| 3 | Docs claim "LLM + deterministic" and Nifty comparison in review; code is pure Python and benchmark is computed on `/review` | **Confirmed open** | `dashboard/content/how-it-works.md:38` says "LLM + Deterministic Code" and Nifty comparison; `dashboard/lib/supabase-data.ts:1008-1020` computes Nifty return in TypeScript. `trader/weekly_review.py` is pure Python with no benchmark calculation. |
+| 4 | Schedule is `10:13 IST Saturday` (`43 4 * * 6` UTC in `weekly_review.yml`, `13 10 * * 6` in `dashboard/vercel.json`) but docs say `10:00` | **Confirmed open** | `docs/02-architecture.md:12,23`, `docs/06-alerts.md:23`, `docs/MOCK_E2E_GUIDE.md:52`, `trader/weekly_review.py:2`, and `dashboard/components/LessonList.tsx:13` all say `10:00`; `docs/12-evaluation.md` omits the schedule. (`dashboard/content/how-it-works.md:25` already says `10:13`.) |
+| 5 | `weekly_review.yml` passes unused LLM keys and model names | **Confirmed open** | `.github/workflows/weekly_review.yml:33-34,39-48` passes `GEMINI_API_KEY`, `ANTHROPIC_API_KEY`, and all 6 `AGENT_MODEL_*` env vars, none of which `trader/weekly_review.py` reads. |
+| 6 | Review reads only closed positions, so it is blind when there are none | **Confirmed open** | `trader/weekly_review.py:44-64` reads only `closed_positions` and `gate_results` (for block counts); it does not read `run_funnel`, `gate_evaluations`, `research_reports`, `watchlist_entries`, `pending_orders`, `nav_history`, `bhavcopy_bars`, `daily_reports`, or `alerts`. |
