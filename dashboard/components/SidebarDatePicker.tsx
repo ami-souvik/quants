@@ -1,10 +1,14 @@
 "use client";
 
+import { useEffect, useRef, useTransition } from "react";
 import { useRouter } from "next/navigation";
+import { finishPageLoader, startPageLoader } from "@/components/TopLoadingBar";
 import { useSelectedDateContext } from "@/lib/date-state";
 
 export function SidebarDatePicker() {
   const router = useRouter();
+  const [isPending, startTransition] = useTransition();
+  const wasPendingRef = useRef(false);
   const {
     selectedDate,
     today,
@@ -13,14 +17,28 @@ export function SidebarDatePicker() {
     resetSelectedDate,
   } = useSelectedDateContext();
 
+  useEffect(() => {
+    if (wasPendingRef.current && !isPending) {
+      finishPageLoader();
+    }
+    wasPendingRef.current = isPending;
+  }, [isPending]);
+
+  function refreshWithLoader() {
+    startPageLoader();
+    startTransition(() => {
+      router.refresh();
+    });
+  }
+
   function handleChange(nextDate: string) {
     setSelectedDate(nextDate);
-    router.refresh();
+    refreshWithLoader();
   }
 
   function handleReset() {
     resetSelectedDate();
-    router.refresh();
+    refreshWithLoader();
   }
 
   return (

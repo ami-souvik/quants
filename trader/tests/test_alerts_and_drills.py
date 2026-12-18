@@ -120,6 +120,13 @@ class TestSlackAlerts:
              patch("trader.alerts.slack.postgres.update_alert_delivery"):
             assert send(digest, post_fn=lambda u, p: sent.append(p), is_holiday_fn=MockRuntime().is_holiday) is True
         assert len(sent) == 2
+
+        # WEEKLY_REVIEW runs on Saturdays (non-trading days), so it must bypass the holiday filter
+        weekly = AlertEvent(kind="WEEKLY_REVIEW", severity="INFO", run_date="2026-12-19", payload={"closed_trades": 0, "hit_rate_pct": 0.0, "pending_proposals": 0})
+        with patch("trader.alerts.slack.postgres.insert_alert", return_value=True), \
+             patch("trader.alerts.slack.postgres.update_alert_delivery"):
+            assert send(weekly, post_fn=lambda u, p: sent.append(p)) is True
+        assert len(sent) == 3
         get_settings.cache_clear()
 
 

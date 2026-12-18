@@ -12,6 +12,7 @@ import {
 } from "@polaris-frame/ui";
 import "@polaris-frame/ui/styles.css";
 import { SidebarDatePicker } from "@/components/SidebarDatePicker";
+import { TopLoadingBar, startPageLoader } from "@/components/TopLoadingBar";
 import { SelectedDateProvider } from "@/lib/date-state";
 
 export function AppAdminShell({
@@ -26,10 +27,16 @@ export function AppAdminShell({
 
   return (
     <SelectedDateProvider>
+      <TopLoadingBar />
       <AdminShell
         currentPath={pathname}
         homePath="/"
-        onNavigate={(href) => router.push(href)}
+        onNavigate={(href) => {
+          if (href !== pathname) {
+            startPageLoader();
+          }
+          router.push(href);
+        }}
         renderLink={({ href, children: linkChildren, ...rest }) => (
           <Link href={href} prefetch={false} {...rest}>
             {linkChildren}

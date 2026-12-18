@@ -21,7 +21,7 @@ from trader.storage import postgres
 
 logger = logging.getLogger(__name__)
 
-_HOLIDAY_ALLOWED_KINDS = frozenset({"RUN_FAILED", "DATA_STALE"})
+_HOLIDAY_ALLOWED_KINDS = frozenset({"RUN_FAILED", "DATA_STALE", "WEEKLY_REVIEW"})
 
 
 @dataclass
