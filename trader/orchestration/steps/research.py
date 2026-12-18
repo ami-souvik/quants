@@ -29,6 +29,7 @@ class ResearchStepResult:
     total_cost_usd: float = 0.0
     budget_exhausted_symbols: list[str] = field(default_factory=list)
     current_prices: dict[str, float] = field(default_factory=dict)
+    scanned_count: int = 0
 
 
 def run_research_step(
@@ -72,6 +73,7 @@ def run_research_step(
             except Exception:
                 continue
 
+    res.scanned_count = len(universe_bars)
     fii_net = float(fii_dii.get("fii_net_buy_cr", 0.0)) + float(fii_dii.get("dii_net_buy_cr", 0.0))
     candidates = scan_candidates(
         market_bars=universe_bars,

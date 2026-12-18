@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { Card, EmptyState, PageHeader } from "@polaris-frame/ui";
+import { AgentOutputsGrid, type AgentOutputsMap } from "@/components/AgentOutputsGrid";
 import { GateChecklist } from "@/components/GateChecklist";
 import { LevelsCard } from "@/components/LevelsCard";
 import { ScoreBars } from "@/components/ScoreBars";
@@ -34,6 +35,10 @@ export default async function StockDeepDivePage({
   const invalidation = scores.invalidation ?? [];
   const levels = data?.research?.levels ?? {};
   const sources = data?.research?.sources ?? [];
+  const rawAgents = (data?.research?.raw_agents ?? {}) as AgentOutputsMap;
+  const hasRawAgents = Boolean(
+    rawAgents.news || rawAgents.technical || rawAgents.fundamentals || rawAgents.bull_bear || rawAgents.pm
+  );
 
   return (
     <div className="space-y-4">
@@ -157,8 +162,18 @@ export default async function StockDeepDivePage({
             <GateChecklist
               outcome={data.gate?.outcome ?? "SKIPPED"}
               rules={data.gate?.rules ?? []}
+              evaluations={data.gate?.evaluations ?? []}
             />
           </Card>
+
+          {hasRawAgents && (
+            <Card
+              title="Agent Research & Debate"
+              subtitle="Per-agent LLM reasoning behind the thesis, scorecard, and trade proposal"
+            >
+              <AgentOutputsGrid outputs={rawAgents} />
+            </Card>
+          )}
 
           {sources.length > 0 && (
             <Card title="Sources">

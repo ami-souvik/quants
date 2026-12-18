@@ -1217,3 +1217,126 @@ def get_bhavcopy_symbol_bars(symbol: str, up_to_date: str, limit: int = 300) -> 
             rows = [_serialize_for_json(r) for r in cur.fetchall()]
     rows.reverse()
     return rows
+
+
+# ─── Gate Evaluations & Run Context (006) ────────────────────────────────────
+
+def put_gate_evaluations(rows: list[dict], instance_id: str | None = None) -> int:
+    """Upsert per-(instance_id, date, symbol, gate_id) diagnostic records."""
+    if get_settings().dry_run or not rows:
+        return 0
+    inst = _inst(instance_id)
+    sql = """
+    INSERT INTO gate_evaluations (
+        instance_id, date, symbol, gate_id, gate_name, status,
+        observed, threshold, inputs, reason
+    ) VALUES (
+        %s, %s::date, %s, %s, %s, %s,
+        %s::jsonb, %s::jsonb, %s::jsonb, %s
+    )
+    ON CONFLICT (instance_id, date, symbol, gate_id) DO UPDATE SET
+        gate_name = EXCLUDED.gate_name,
+        status = EXCLUDED.status,
+        observed = EXCLUDED.observed,
+        threshold = EXCLUDED.threshold,
+        inputs = EXCLUDED.inputs,
+        reason = EXCLUDED.reason,
+        created_at = NOW();
+    """
+    params = [
+        (
+            inst,
+            r["date"],
+            str(r["symbol"]).upper(),
+            str(r["gate_id"]),
+            str(r.get("gate_name", "")),
+            str(r.get("status", "FAIL")),
+            json.dumps(_serialize_for_json(r.get("observed", {}))),
+            json.dumps(_serialize_for_json(r.get("threshold", {}))),
+            json.dumps(_serialize_for_json(r.get("inputs", {}))),
+            str(r.get("reason", "")),
+        )
+        for r in rows
+    ]
+    with _get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.executemany(sql, params)
+        conn.commit()
+    return len(params)
+
+
+def get_gate_evaluations(
+    date_str: str,
+    symbol: str | None = None,
+    instance_id: str | None = None,
+) -> list[dict]:
+    """Fetch per-gate diagnostic evaluations for `date_str` (and optional `symbol`)."""
+    inst = _inst(instance_id)
+    with _get_connection() as conn:
+        with conn.cursor() as cur:
+            if symbol:
+                cur.execute(
+                    """
+                    SELECT * FROM gate_evaluations
+                    WHERE instance_id = %s AND date = %s::date AND symbol = %s
+                    ORDER BY gate_id ASC;
+                    """,
+                    (inst, date_str, symbol.upper()),
+                )
+            else:
+                cur.execute(
+                    """
+                    SELECT * FROM gate_evaluations
+                    WHERE instance_id = %s AND date = %s::date
+                    ORDER BY symbol ASC, gate_id ASC;
+                    """,
+                    (inst, date_str),
+                )
+            return [_serialize_for_json(r) for r in cur.fetchall()]
+
+
+def put_run_context(item: dict, instance_id: str | None = None) -> None:
+    """Upsert per-(instance_id, date) run context, effective rules, and funnel counts."""
+    if get_settings().dry_run:
+        return
+    inst = _inst(instance_id)
+    sql = """
+    INSERT INTO run_context (
+        instance_id, date, git_sha, agent_models, effective_rules, funnel
+    ) VALUES (
+        %s, %s::date, %s, %s::jsonb, %s::jsonb, %s::jsonb
+    )
+    ON CONFLICT (instance_id, date) DO UPDATE SET
+        git_sha = EXCLUDED.git_sha,
+        agent_models = EXCLUDED.agent_models,
+        effective_rules = EXCLUDED.effective_rules,
+        funnel = EXCLUDED.funnel,
+        updated_at = NOW();
+    """
+    with _get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                sql,
+                (
+                    inst,
+                    item["date"],
+                    str(item.get("git_sha", "")),
+                    json.dumps(_serialize_for_json(item.get("agent_models", {}))),
+                    json.dumps(_serialize_for_json(item.get("effective_rules", {}))),
+                    json.dumps(_serialize_for_json(item.get("funnel", {}))),
+                ),
+            )
+        conn.commit()
+
+
+def get_run_context(date_str: str, instance_id: str | None = None) -> dict | None:
+    """Fetch persisted run_context row for `date_str`."""
+    inst = _inst(instance_id)
+    with _get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT * FROM run_context WHERE instance_id = %s AND date = %s::date;",
+                (inst, date_str),
+            )
+            row = cur.fetchone()
+            return _serialize_for_json(row) if row else None

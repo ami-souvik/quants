@@ -78,6 +78,12 @@ def build_message(event: AlertEvent, dashboard_base_url: str = "") -> dict[str, 
         lines.append(f"Job `{p.get('job', 'daily_run')}` failed: {p.get('error', 'unknown error')}")
     elif event.kind == "DATA_STALE":
         lines.append(f"Feed `{p.get('feed', 'yfinance')}` stale (age: {p.get('age', 'unknown')})")
+    elif event.kind == "GATE_DATA_UNKNOWN":
+        gates = ", ".join(p.get("unknown_gates", [])) or "unknown"
+        lines.append(
+            f"*{p.get('candidates_with_unknown', 0)}/{p.get('total_candidates', 0)}* candidates "
+            f"({p.get('pct_unknown', 0):.0f}%) had UNKNOWN gate status on: `{gates}`"
+        )
     elif event.kind == "DIGEST_PRE_MARKET":
         lines.append(
             f"Queued orders: {p.get('queued_count', 0)} | Watchlist candidates: {p.get('watchlist_count', 0)}"

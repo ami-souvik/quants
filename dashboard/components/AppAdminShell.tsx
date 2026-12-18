@@ -7,7 +7,6 @@ import {
   ContentIcon,
   GrowthIcon,
   HomeIcon,
-  OrdersIcon,
   ProductsIcon,
   SettingsIcon,
 } from "@polaris-frame/ui";
@@ -41,7 +40,6 @@ export function AppAdminShell({
       navItems={[
         { label: "Portfolio", href: "/", icon: <HomeIcon /> },
         { label: "Watchlist", href: "/watchlist", icon: <ProductsIcon /> },
-        { label: "Decisions", href: "/decisions", icon: <OrdersIcon /> },
         { label: "Review", href: "/review", icon: <ContentIcon /> },
         { label: "Analytics", href: "/metrics", icon: <GrowthIcon /> },
         { label: "Logs", href: "/logs", icon: <ContentIcon /> },
@@ -56,7 +54,6 @@ export function AppAdminShell({
       commandLinks={[
         { label: "Portfolio", href: "/", section: "Overview" },
         { label: "Watchlist", href: "/watchlist", section: "Discovery" },
-        { label: "Decisions", href: "/decisions", section: "Trading" },
         { label: "Weekly Review", href: "/review", section: "Learning" },
         { label: "Analytics", href: "/metrics", section: "Metrics" },
         { label: "Daily Run Logs", href: "/logs", section: "Operations" },
@@ -67,7 +64,7 @@ export function AppAdminShell({
       mobileDockItems={[
         { label: "Portfolio", href: "/", icon: <HomeIcon /> },
         { label: "Watchlist", href: "/watchlist", icon: <ProductsIcon /> },
-        { label: "Decisions", href: "/decisions", icon: <OrdersIcon /> },
+        { label: "Report", href: "/report", icon: <ProductsIcon /> },
         { label: "Review", href: "/review", icon: <ContentIcon /> },
         { label: "Profile", href: "/profile", icon: <SettingsIcon /> },
       ]}

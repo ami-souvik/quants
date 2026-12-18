@@ -440,6 +440,38 @@ export interface GateRuleItem {
   detail: string;
 }
 
+export interface GateEvaluationItem {
+  gate_id: string;
+  gate_name: string;
+  status: "PASS" | "FAIL" | "UNKNOWN" | string;
+  observed: Record<string, unknown>;
+  threshold: Record<string, unknown>;
+  inputs: Record<string, unknown>;
+  reason: string;
+}
+
+export interface RunContextFunnel {
+  scanned: number;
+  candidates: number;
+  researched: number;
+  buy_proposals: number;
+  passed_all_gates: number;
+  queued: number;
+  gated_candidates: number;
+  candidates_with_unknown: number;
+  unknown_gates: string[];
+  per_gate: Record<string, { PASS: number; FAIL: number; UNKNOWN: number }>;
+}
+
+export interface RunContextSummary {
+  date: string;
+  git_sha: string;
+  agent_models: Record<string, unknown>;
+  effective_rules: Record<string, unknown>;
+  funnel: RunContextFunnel;
+  updated_at?: string | null;
+}
+
 export interface StockDeepDiveResponse {
   symbol: string;
   name: string;
@@ -479,6 +511,7 @@ export interface StockDeepDiveResponse {
     outcome?: string;
     rules?: GateRuleItem[];
     failing_rules?: string[];
+    evaluations?: GateEvaluationItem[];
   } | null;
 }
 

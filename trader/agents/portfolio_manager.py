@@ -53,6 +53,7 @@ class PortfolioManagerAgent(BaseAgent):
         """
         eff = rules or get_effective_rules()
         self.last_sample_decisions: list[str] = []
+        self.last_sample_details: list[dict[str, object]] = []
         logger.info(
             "[portfolio_manager][%s] Input: cash=₹%.0f positions=%d/%d "
             "held=%d days drawdown=%.2f%% nav=₹%.0f restricted=%s",
@@ -114,6 +115,10 @@ class PortfolioManagerAgent(BaseAgent):
             return pm_hold_fallback(ticker), total_usage, False
 
         self.last_sample_decisions = [d.decision for d in decisions]
+        self.last_sample_details = [
+            {"decision": d.decision, "confidence": d.confidence}
+            for d in decisions
+        ]
 
         # ── Step 2: Majority vote on decision type ────────────────────────────
         vote_counts = Counter(d.decision for d in decisions)

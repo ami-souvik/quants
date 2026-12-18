@@ -15,6 +15,7 @@ Runs 15 tickers sequentially (not parallel) to:
 from __future__ import annotations
 
 import logging
+import os
 import time
 from datetime import datetime, date
 from zoneinfo import ZoneInfo
@@ -455,6 +456,40 @@ def _fetch_bars_for_date(symbol: str, target_date: str, days: int = 30, runtime=
     return _df_to_bars(df)
 
 
+def _resolve_git_sha() -> str:
+    """Resolve current git SHA from CI env or local git, never raising."""
+    for env_key in ("GITHUB_SHA", "VERCEL_GIT_COMMIT_SHA"):
+        val = os.environ.get(env_key, "").strip()
+        if val:
+            return val[:12]
+    try:
+        import subprocess
+        out = subprocess.check_output(
+            ["git", "rev-parse", "--short=12", "HEAD"],
+            stderr=subprocess.DEVNULL,
+            timeout=2,
+        )
+        return out.decode("utf-8").strip() or "unknown"
+    except Exception:
+        return "unknown"
+
+
+def _safe_agent_models_snapshot(settings) -> dict[str, Any]:
+    """Return per-agent model names without any API keys or secrets."""
+    return {
+        "is_mock": bool(getattr(settings, "is_mock", False)),
+        "news_sentiment": getattr(settings, "agent_model_news_sentiment", ""),
+        "technical": getattr(settings, "agent_model_technical", ""),
+        "fundamentals": getattr(settings, "agent_model_fundamentals", ""),
+        "bull_bear": getattr(settings, "agent_model_bull_bear", ""),
+        "scorecard": getattr(settings, "agent_model_fundamentals", ""),
+        "portfolio_manager": getattr(settings, "agent_model_portfolio_manager", ""),
+        "portfolio_manager_escalation": getattr(
+            settings, "agent_model_portfolio_manager_escalation", ""
+        ),
+    }
+
+
 def _run_catchup_if_needed(today_str: str, settings, runtime) -> None:
     """
     If prior trading days have no completed run, run Steps 0-3 only (oldest first)
@@ -715,7 +750,28 @@ def run_daily(trade_date_str: str | None = None) -> DailyRunState:
         db=postgres,
         event_check_fn=lambda s: runtime.check_events(s, trade_date_str, rules.event_window_days),
         restriction_status_fn=lambda s: runtime.check_restriction(s, trade_date_str, include_series=True),
+        restriction_meta_fn=(
+            (lambda s: runtime.get_restriction_diagnostic(s, trade_date_str, include_series=True))
+            if hasattr(runtime, "get_restriction_diagnostic")
+            else None
+        ),
+        scanned_count=research_res.scanned_count,
     )
+
+    if decide_res.unknown_alert_event is not None:
+        send(decide_res.unknown_alert_event, is_holiday_fn=effective_is_holiday)
+
+    if hasattr(postgres, "put_run_context"):
+        try:
+            postgres.put_run_context({
+                "date": trade_date_str,
+                "git_sha": _resolve_git_sha(),
+                "agent_models": _safe_agent_models_snapshot(settings),
+                "effective_rules": rules.model_dump(),
+                "funnel": decide_res.funnel,
+            })
+        except Exception as exc:
+            logger.warning("[runner] Failed to persist run_context (non-fatal): %s", exc)
 
     # Persist final NAV with decision/error counts
     skipped = sum(1 for s in research_res.ticker_states.values() if s.get("skip_reason"))

@@ -107,6 +107,10 @@ class MockTickerGraph:
             "scorecard_output": scorecard_out,
             "pm_output": pm_out,
             "pm_samples": ["BUY", "BUY", "BUY"] if is_strong else ["HOLD", "HOLD", "HOLD"],
+            "pm_sample_details": [
+                {"decision": "BUY" if is_strong else "HOLD", "confidence": pm_out["confidence"]}
+                for _ in range(3)
+            ],
             "tokens_used": {
                 "news_sentiment": {"input_tokens": 0, "output_tokens": 0, "cost_usd": 0.0, "model": "mock"},
                 "technical": {"input_tokens": 0, "output_tokens": 0, "cost_usd": 0.0, "model": "mock"},

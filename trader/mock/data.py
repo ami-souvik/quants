@@ -88,4 +88,9 @@ def mock_news_for_ticker(symbol: str, trade_date_str: str) -> list[dict[str, Any
 
 
 def mock_event_check(symbol: str) -> EventCheckResult:
-    return EventCheckResult(calendar_readable=True, has_upcoming_event=False)
+    return EventCheckResult(
+        calendar_readable=True,
+        has_upcoming_event=False,
+        events_found=[],
+        source="mock",
+    )

@@ -10,9 +10,9 @@ The dashboard is a Next.js 14 App Router app styled with `@polaris-frame/ui` (`A
 | Route | Purpose | Tables Read | Writes Triggered | Empty State |
 | --- | --- | --- | --- | --- |
 | `/` | Portfolio NAV, open CNC positions, queued orders, alerts | `nav_history`, `positions`, `pending_orders`, `alerts`, `profile`, `portfolio_metrics` | None | `FLAT` / `NO QUEUED ORDERS` |
-| `/watchlist` | Daily scan candidates, scores, autopilot status | `watchlist_entries` | None | `FLAT` |
-| `/stock/[symbol]` | Deep dive: thesis, 6-bar scorecard, levels, 14-rule gate checklist | `research_reports`, `gate_results`, `watchlist_entries` | None | `FLAT` |
-| `/decisions` | Per-agent debate cards and decision log | `decisions`, `trades` | None | Empty state |
+| `/watchlist` | Daily scan candidates, run funnel & gate blocks, scores, autopilot status | `watchlist_entries`, `run_context` | None | `FLAT` |
+| `/stock/[symbol]` | Deep dive: thesis, levels, 6-bar scorecard, expandable 14-rule gate breakdown, agent research & debate | `research_reports`, `gate_results`, `gate_evaluations`, `watchlist_entries` | None | `FLAT` |
+| `/decisions` | Legacy per-agent debate view (removed from primary nav; content now on `/stock/[symbol]` and `/report`) | `decisions`, `trades` | None | Empty state |
 | `/review` | Closed-trade stats vs Nifty, lessons, rule proposals | `positions`, `lessons`, `rule_proposals`, `nav_history` | `POST /api/review/proposals/[id]/decision` | `NO LESSONS YET` |
 | `/metrics` | Sharpe, Sortino, drawdown, benchmarks, agent hit rate | `portfolio_metrics`, `nav_history` | None | Empty state |
 | `/logs` | Structured run logs | `daily_logs` | None | Empty state |

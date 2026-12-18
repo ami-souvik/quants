@@ -33,12 +33,42 @@ class GateRuleResult:
 
 
 @dataclass
+class GateEvaluation:
+    """Structured diagnostic record for a single gate rule (G1..G14)."""
+
+    gate_id: str
+    gate_name: str
+    status: str                      # "PASS" | "FAIL" | "UNKNOWN"
+    observed: dict[str, Any] = field(default_factory=dict)
+    threshold: dict[str, Any] = field(default_factory=dict)
+    inputs: dict[str, Any] = field(default_factory=dict)
+    reason: str = ""
+
+    def as_dict(self, *, symbol: str = "", date: str = "") -> dict[str, Any]:
+        payload: dict[str, Any] = {
+            "gate_id": self.gate_id,
+            "gate_name": self.gate_name,
+            "status": self.status,
+            "observed": self.observed,
+            "threshold": self.threshold,
+            "inputs": self.inputs,
+            "reason": self.reason,
+        }
+        if symbol:
+            payload["symbol"] = symbol
+        if date:
+            payload["date"] = date
+        return payload
+
+
+@dataclass
 class GateResult:
     symbol: str
     date: str
     outcome: str                     # "QUEUED" | "SKIPPED"
     rules: list[GateRuleResult] = field(default_factory=list)
     failing_rules: list[str] = field(default_factory=list)
+    evaluations: list[GateEvaluation] = field(default_factory=list)
 
     @property
     def passed(self) -> bool:
@@ -97,6 +127,12 @@ def evaluate_autopilot_gate(
     recently_stopped_out: bool = False,
     weekly_return_pct: float = 0.0,
     daily_llm_cost_usd: float = 0.0,
+    # Optional diagnostic inputs (never alter gate pass/fail decisions)
+    scorecard_output: dict[str, Any] | None = None,
+    pm_sample_details: list[dict[str, Any]] | None = None,
+    restriction_meta: dict[str, Any] | None = None,
+    circuit_breaker_meta: dict[str, Any] | None = None,
+    latest_bar_date: str = "",
 ) -> GateResult:
     """Evaluate all 14 autopilot gate rules G1..G14 and return GateResult."""
     eff = rules or get_effective_rules()
@@ -167,17 +203,21 @@ def evaluate_autopilot_gate(
         id="G6",
         name="Net R:R >= min",
         passed=g6_ok,
-        detail=f"Net R:R {levels.net_rr:.2f} >= {eff.min_rr:.2f}",
+        detail=f"Net R:R {levels.net_rr:.2f} {'>=' if g6_ok else '<'} {eff.min_rr:.2f}",
     ))
 
     # G7: Stop distance sensible for horizon
     max_stop_pct = eff.max_stop_pct * 100.0
     g7_ok = 0 < levels.stop_distance_pct <= max_stop_pct
+    if levels.stop_distance_pct <= 0:
+        g7_detail = f"Stop {levels.stop_distance_pct:.1f}% invalid (must be > 0% and <= {max_stop_pct:.0f}%, {eff.horizon})"
+    else:
+        g7_detail = f"Stop {levels.stop_distance_pct:.1f}% {'<=' if g7_ok else '>'} {max_stop_pct:.0f}% ({eff.horizon})"
     results.append(GateRuleResult(
         id="G7",
         name="Horizon stop distance",
         passed=g7_ok,
-        detail=f"Stop {levels.stop_distance_pct:.1f}% <= {max_stop_pct:.0f}% ({eff.horizon})",
+        detail=g7_detail,
     ))
 
     # G8: Scorecard total >= min_score
@@ -186,7 +226,7 @@ def evaluate_autopilot_gate(
         id="G8",
         name="Scorecard threshold",
         passed=g8_ok,
-        detail=f"Score {scorecard_total:.2f}/5 >= {eff.min_score:.2f}",
+        detail=f"Score {scorecard_total:.2f}/5 {'>=' if g8_ok else '<'} {eff.min_score:.2f}",
     ))
 
     # G9: Agent agreement
@@ -249,7 +289,7 @@ def evaluate_autopilot_gate(
         id="G13",
         name="Weekly loss brake",
         passed=g13_ok,
-        detail=f"Week return {weekly_return_pct:+.2f}% > -{max_weekly_loss_pct:.1f}%",
+        detail=f"Week return {weekly_return_pct:+.2f}% {'>' if g13_ok else '<='} -{max_weekly_loss_pct:.1f}%",
     ))
 
     # G14: Daily LLM budget
@@ -258,11 +298,54 @@ def evaluate_autopilot_gate(
         id="G14",
         name="LLM daily budget",
         passed=g14_ok,
-        detail=f"Cost ${daily_llm_cost_usd:.3f} < ${eff.daily_llm_budget_usd:.2f}",
+        detail=f"Cost ${daily_llm_cost_usd:.3f} {'<' if g14_ok else '>='} ${eff.daily_llm_budget_usd:.2f}",
     ))
 
     failing = [r.id for r in results if not r.passed]
     outcome = "QUEUED" if not failing else "SKIPPED"
+
+    evaluations = _build_gate_evaluations(
+        results=results,
+        symbol=symbol,
+        sector=sector,
+        run_date=run_date,
+        eff=eff,
+        levels=levels,
+        scorecard_total=scorecard_total,
+        scorecard_output=scorecard_output,
+        pm_samples=pm_samples,
+        pm_sample_details=pm_sample_details,
+        news_output=news_output,
+        technical_output=technical_output,
+        fundamentals_output=fundamentals_output,
+        bull_bear_output=bull_bear_output,
+        nav_inr=nav_inr,
+        cash_inr=cash_inr,
+        open_positions_count=open_positions_count,
+        circuit_breaker_buy_blocked=circuit_breaker_buy_blocked,
+        circuit_breaker_reason=circuit_breaker_reason,
+        circuit_breaker_meta=circuit_breaker_meta,
+        is_restricted=is_restricted,
+        restriction_status=restriction_status,
+        restriction_meta=restriction_meta,
+        avg_traded_value_cr=avg_traded_value_cr,
+        event_check=event_check,
+        data_is_fresh=data_is_fresh,
+        is_circuit_locked=is_circuit_locked,
+        latest_bar_date=latest_bar_date,
+        new_entries_today=new_entries_today,
+        sectors_today=sectors_today,
+        recently_stopped_out=recently_stopped_out,
+        weekly_return_pct=weekly_return_pct,
+        daily_llm_cost_usd=daily_llm_cost_usd,
+        max_allowed_val=max_allowed_val,
+        est_cost_pct=est_cost_pct,
+        est_outlay=est_outlay,
+        max_stop_pct=max_stop_pct,
+        supportive_count=supportive_count,
+        winner=winner,
+        max_weekly_loss_pct=max_weekly_loss_pct,
+    )
 
     return GateResult(
         symbol=symbol,
@@ -270,6 +353,509 @@ def evaluate_autopilot_gate(
         outcome=outcome,
         rules=results,
         failing_rules=failing,
+        evaluations=evaluations,
+    )
+
+
+def _build_gate_evaluations(
+    *,
+    results: list[GateRuleResult],
+    symbol: str,
+    sector: str,
+    run_date: str,
+    eff: EffectiveRules,
+    levels: LevelsResult,
+    scorecard_total: float,
+    scorecard_output: dict[str, Any] | None,
+    pm_samples: list[str],
+    pm_sample_details: list[dict[str, Any]] | None,
+    news_output: dict[str, Any],
+    technical_output: dict[str, Any],
+    fundamentals_output: dict[str, Any],
+    bull_bear_output: dict[str, Any],
+    nav_inr: float,
+    cash_inr: float,
+    open_positions_count: int,
+    circuit_breaker_buy_blocked: bool,
+    circuit_breaker_reason: str,
+    circuit_breaker_meta: dict[str, Any] | None,
+    is_restricted: bool,
+    restriction_status: str,
+    restriction_meta: dict[str, Any] | None,
+    avg_traded_value_cr: float,
+    event_check: EventCheckResult | None,
+    data_is_fresh: bool,
+    is_circuit_locked: bool,
+    latest_bar_date: str,
+    new_entries_today: int,
+    sectors_today: set[str],
+    recently_stopped_out: bool,
+    weekly_return_pct: float,
+    daily_llm_cost_usd: float,
+    max_allowed_val: float,
+    est_cost_pct: float,
+    est_outlay: float,
+    max_stop_pct: float,
+    supportive_count: int,
+    winner: str,
+    max_weekly_loss_pct: float,
+) -> list[GateEvaluation]:
+    """Build full diagnostic evaluations for G1..G14 without short-circuiting."""
+    by_id = {r.id: r for r in results}
+    rmeta = restriction_meta or {}
+    cb_meta = circuit_breaker_meta or {}
+    lv_det = levels.details or {}
+
+    def _rule_status(gid: str) -> str:
+        return "PASS" if by_id[gid].passed else "FAIL"
+
+    # G3 status & metadata
+    if restriction_status == "UNKNOWN" or (avg_traded_value_cr <= 0 and rmeta.get("liquidity_missing")):
+        g3_status = "UNKNOWN"
+    else:
+        g3_status = _rule_status("G3")
+    g3_err = rmeta.get("error") or ("Liquidity bars unavailable" if rmeta.get("liquidity_missing") else None)
+    g3_reason = by_id["G3"].detail
+    if g3_status == "UNKNOWN" and g3_err and g3_err not in g3_reason:
+        g3_reason = f"{g3_reason} ({g3_err})"
+
+    # G6 breakdown
+    stop_dist = float(lv_det.get("stop_distance", round(max(0.0, levels.entry_high - levels.stop_loss), 4)))
+    cost_entry = float(lv_det.get("cost_entry_component", round(levels.entry_high * (eff.round_trip_cost_bps / 10_000), 4)))
+    cost_exit = float(lv_det.get("cost_exit_slippage_component", round(levels.target1 * (3.0 / 10_000), 4)))
+    cost_ps = float(lv_det.get("cost_per_share", round(cost_entry + cost_exit, 4)))
+    gross_rew = float(lv_det.get("gross_reward", round(max(0.0, levels.target1 - levels.entry_high), 4)))
+    net_rew = float(lv_det.get("net_reward", round(max(0.0, gross_rew - cost_ps), 4)))
+    net_rsk = float(lv_det.get("net_risk", round(stop_dist + cost_ps, 4)))
+    target_method = str(lv_det.get("target_method", "unknown"))
+    resistances_considered = list(lv_det.get("resistances_considered", []))
+
+    levels_missing = levels.entry_high <= 0
+    g6_status = "UNKNOWN" if levels_missing else _rule_status("G6")
+    g6_cmp = ">=" if by_id["G6"].passed else "<"
+    g6_reason = (
+        "Price bars unavailable to compute levels"
+        if levels_missing
+        else f"Net R:R {levels.net_rr:.2f} {g6_cmp} {eff.min_rr:.2f} (method={target_method})"
+    )
+
+    g4_status = "UNKNOWN" if levels_missing else _rule_status("G4")
+    g4_reason = (
+        "Price bars unavailable to compute position size"
+        if levels_missing
+        else (
+            f"{levels.qty} sh (₹{levels.position_value_inr:,.0f} <= cap ₹{max_allowed_val:,.0f}, "
+            f"{levels.sizing_note}, cost={est_cost_pct:.2f}%)"
+            if by_id["G4"].passed
+            else f"Qty={levels.qty}, val=₹{levels.position_value_inr:,.0f} vs cap ₹{max_allowed_val:,.0f}, cost={est_cost_pct:.2f}%"
+        )
+    )
+    g5_reason = (
+        f"{open_positions_count}/{eff.max_open_positions} slots, cash ₹{cash_inr:,.0f} >= outlay ₹{est_outlay:,.0f}"
+        if by_id["G5"].passed
+        else f"Slots {open_positions_count}/{eff.max_open_positions}, cash ₹{cash_inr:,.0f} vs outlay ₹{est_outlay:,.0f}, qty={levels.qty}"
+    )
+    g7_status = "UNKNOWN" if (levels_missing or levels.stop_distance_pct <= 0) else _rule_status("G7")
+    g7_reason = (
+        "Price bars unavailable to compute stop distance"
+        if levels_missing
+        else f"{by_id['G7'].detail} [{eff.stop_method}]"
+    )
+
+    # G8 scorecard breakdown
+    sc_criteria = {}
+    if isinstance(scorecard_output, dict):
+        for k in ("business_quality", "growth", "balance_sheet", "valuation", "technical_setup", "catalyst_context"):
+            val = scorecard_output.get(k)
+            if isinstance(val, dict) and "score" in val:
+                sc_criteria[k] = val.get("score")
+    sc_missing = (scorecard_output is not None and len(scorecard_output) == 0)
+    g8_status = "UNKNOWN" if sc_missing else _rule_status("G8")
+    g8_reason = "Scorecard unavailable (research skipped or failed)" if sc_missing else by_id["G8"].detail
+
+    # G9 PM vote breakdown
+    if pm_sample_details:
+        sample_list = [
+            {
+                "decision": str(s.get("decision", "")),
+                "confidence": s.get("confidence"),
+            }
+            for s in pm_sample_details
+        ]
+    else:
+        sample_list = [{"decision": str(s), "confidence": None} for s in pm_samples]
+    total_samples = len(pm_samples)
+    buy_votes = sum(1 for s in pm_samples if s == "BUY")
+    agreement_pct = round((100.0 * buy_votes / total_samples), 2) if total_samples > 0 else 0.0
+    confs = [float(s["confidence"]) for s in sample_list if s.get("confidence") is not None]
+    avg_conf = round(sum(confs) / len(confs), 4) if confs else None
+    g9_status = "UNKNOWN" if total_samples == 0 else _rule_status("G9")
+    g9_reason = "PM vote samples unavailable (research skipped or failed)" if total_samples == 0 else by_id["G9"].detail
+
+    # G10 event calendar breakdown
+    is_unknown_cal = (event_check is None) or (not event_check.calendar_readable)
+    g10_status = "UNKNOWN" if is_unknown_cal else _rule_status("G10")
+
+    return [
+        GateEvaluation(
+            gate_id="G1",
+            gate_name=by_id["G1"].name,
+            status=_rule_status("G1"),
+            observed={"autopilot_enabled": eff.autopilot_enabled, "paper_trading_mode": eff.paper_trading_mode},
+            threshold={"autopilot_enabled": True, "paper_trading_mode": True},
+            inputs={"instance_id": eff.instance_id},
+            reason=by_id["G1"].detail,
+        ),
+        GateEvaluation(
+            gate_id="G2",
+            gate_name=by_id["G2"].name,
+            status=_rule_status("G2"),
+            observed={
+                "buy_blocked": circuit_breaker_buy_blocked,
+                "active_breakers": circuit_breaker_reason or "",
+                **cb_meta,
+            },
+            threshold={
+                "max_drawdown_pct": round(eff.circuit_breaker_drawdown * 100.0, 2),
+                "max_position_pct": round(eff.max_position_pct * 100.0, 2),
+                "sector_cap_pct": 40.0,
+            },
+            inputs={"nav_inr": round(nav_inr, 2), "sector": sector},
+            reason=by_id["G2"].detail,
+        ),
+        GateEvaluation(
+            gate_id="G3",
+            gate_name=by_id["G3"].name,
+            status=g3_status,
+            observed={
+                "restriction_status": restriction_status,
+                "is_restricted": bool(is_restricted),
+                "series": rmeta.get("series", "EQ"),
+                "avg_traded_value_cr": round(avg_traded_value_cr, 4),
+                "source": rmeta.get("source", "nse_surveillance_api"),
+                "error": g3_err,
+            },
+            threshold={
+                "allowed_restriction_status": "CLEAR",
+                "min_avg_traded_value_cr": eff.min_avg_traded_value_cr,
+            },
+            inputs={"symbol": symbol, "series": rmeta.get("series", "EQ")},
+            reason=g3_reason,
+        ),
+        GateEvaluation(
+            gate_id="G4",
+            gate_name=by_id["G4"].name,
+            status=g4_status,
+            observed={
+                "qty": levels.qty,
+                "position_value_inr": levels.position_value_inr,
+                "est_cost_pct": round(est_cost_pct, 4),
+                "sizing_note": levels.sizing_note,
+            },
+            threshold={
+                "min_qty": 1,
+                "max_allowed_value_inr": round(max_allowed_val, 2),
+                "max_cost_pct": 1.0,
+                "autopilot_cap_pct": round(eff.autopilot_max_position_pct * 100.0, 2),
+                "hard_cap_pct": round(eff.max_position_pct * 100.0, 2),
+            },
+            inputs={
+                "nav_inr": round(nav_inr, 2),
+                "risk_pct": eff.risk_pct,
+                "entry_high": levels.entry_high,
+                "round_trip_cost_bps": eff.round_trip_cost_bps,
+            },
+            reason=g4_reason,
+        ),
+        GateEvaluation(
+            gate_id="G5",
+            gate_name=by_id["G5"].name,
+            status=_rule_status("G5"),
+            observed={
+                "open_positions": open_positions_count,
+                "cash_inr": round(cash_inr, 2),
+                "est_outlay_inr": round(est_outlay, 2),
+                "qty": levels.qty,
+            },
+            threshold={"max_open_positions": eff.max_open_positions, "min_qty": 1},
+            inputs={
+                "position_value_inr": levels.position_value_inr,
+                "round_trip_cost_bps": eff.round_trip_cost_bps,
+            },
+            reason=g5_reason,
+        ),
+        GateEvaluation(
+            gate_id="G6",
+            gate_name=by_id["G6"].name,
+            status=g6_status,
+            observed={
+                "entry_low": levels.entry_low,
+                "entry_high": levels.entry_high,
+                "stop_loss": levels.stop_loss,
+                "stop_distance": stop_dist,
+                "stop_pct": levels.stop_distance_pct,
+                "target1": levels.target1,
+                "target2": levels.target2,
+                "target_method": target_method,
+                "resistances_considered": resistances_considered,
+                "gross_rr": levels.gross_rr,
+                "gross_reward": gross_rew,
+                "cost_per_share": cost_ps,
+                "cost_components": {
+                    "entry_round_trip_cost": cost_entry,
+                    "exit_slippage_cost": cost_exit,
+                },
+                "net_reward": net_rew,
+                "net_risk": net_rsk,
+                "net_rr": levels.net_rr,
+            },
+            threshold={"min_rr": eff.min_rr},
+            inputs={
+                "round_trip_cost_bps": eff.round_trip_cost_bps,
+                "exit_slippage_bps": 3.0,
+                "atr_14": lv_det.get("atr_14"),
+                "nearest_support": lv_det.get("nearest_support"),
+            },
+            reason=g6_reason,
+        ),
+        GateEvaluation(
+            gate_id="G7",
+            gate_name=by_id["G7"].name,
+            status=g7_status,
+            observed={"stop_distance_pct": levels.stop_distance_pct, "horizon": eff.horizon},
+            threshold={"min_stop_pct_exclusive": 0.0, "max_stop_pct": round(max_stop_pct, 2)},
+            inputs={
+                "entry_high": levels.entry_high,
+                "stop_loss": levels.stop_loss,
+                "stop_method": eff.stop_method,
+            },
+            reason=g7_reason,
+        ),
+        GateEvaluation(
+            gate_id="G8",
+            gate_name=by_id["G8"].name,
+            status=g8_status,
+            observed={
+                "weighted_total": scorecard_total,
+                "label": (scorecard_output or {}).get("label") if isinstance(scorecard_output, dict) else None,
+                "criteria_scores": sc_criteria,
+            },
+            threshold={"min_score": eff.min_score},
+            inputs={
+                "weights": {
+                    "business_quality": 0.20,
+                    "growth": 0.20,
+                    "balance_sheet": 0.15,
+                    "valuation": 0.20,
+                    "technical_setup": 0.15,
+                    "catalyst_context": 0.10,
+                }
+            },
+            reason=g8_reason,
+        ),
+        GateEvaluation(
+            gate_id="G9",
+            gate_name=by_id["G9"].name,
+            status=g9_status,
+            observed={
+                "samples": sample_list,
+                "buy_votes": buy_votes,
+                "total_samples": total_samples,
+                "agreement_pct": agreement_pct,
+                "avg_confidence": avg_conf,
+                "supportive_analysts": supportive_count,
+                "news_supportive": _is_news_supportive(news_output),
+                "tech_supportive": _is_tech_supportive(technical_output),
+                "fund_supportive": _is_fund_supportive(fundamentals_output),
+                "debate_winner": winner,
+            },
+            threshold={
+                "required_pm_agreement": "3/3 BUY (100%)",
+                "min_samples": 3,
+                "min_buy_pct": 100.0,
+                "min_supportive_analysts": 2,
+                "forbidden_debate_winner": "BEAR",
+            },
+            inputs={
+                "news_sentiment": news_output.get("sentiment_label"),
+                "technical_signal": technical_output.get("technical_signal"),
+                "fundamental_bias": fundamentals_output.get("fundamental_bias"),
+                "debate_winner": winner,
+            },
+            reason=g9_reason,
+        ),
+        GateEvaluation(
+            gate_id="G10",
+            gate_name=by_id["G10"].name,
+            status=g10_status,
+            observed={
+                "calendar_readable": bool(event_check.calendar_readable) if event_check else False,
+                "has_upcoming_event": bool(event_check.has_upcoming_event) if event_check else False,
+                "events_found": list(getattr(event_check, "events_found", [])) if event_check else [],
+                "event_detail": event_check.event_detail if event_check else "not_checked",
+                "source": getattr(event_check, "source", "") if event_check else "",
+                "error": getattr(event_check, "error", "") if event_check else "event_check is None",
+            },
+            threshold={
+                "event_window_days": eff.event_window_days,
+                "event_unknown_policy": eff.event_unknown_policy,
+            },
+            inputs={
+                "policy_applied": eff.event_unknown_policy if is_unknown_cal else "standard_window_check",
+            },
+            reason=by_id["G10"].detail,
+        ),
+        GateEvaluation(
+            gate_id="G11",
+            gate_name=by_id["G11"].name,
+            status=_rule_status("G11"),
+            observed={
+                "data_is_fresh": data_is_fresh,
+                "is_circuit_locked": is_circuit_locked,
+                "latest_bar_date": latest_bar_date,
+            },
+            threshold={"require_fresh_data": True, "require_not_circuit_locked": True},
+            inputs={"run_date": run_date},
+            reason=by_id["G11"].detail,
+        ),
+        GateEvaluation(
+            gate_id="G12",
+            gate_name=by_id["G12"].name,
+            status=_rule_status("G12"),
+            observed={
+                "new_entries_today": new_entries_today,
+                "sector_used_today": sector in sectors_today,
+                "recently_stopped_out": recently_stopped_out,
+            },
+            threshold={
+                "max_entries_per_day": 2,
+                "max_per_sector": 1,
+                "cooldown_days_after_stopout": 3,
+            },
+            inputs={"sector": sector, "sectors_entered_today": sorted(sectors_today)},
+            reason=by_id["G12"].detail,
+        ),
+        GateEvaluation(
+            gate_id="G13",
+            gate_name=by_id["G13"].name,
+            status=_rule_status("G13"),
+            observed={"weekly_return_pct": round(weekly_return_pct, 4)},
+            threshold={"min_weekly_return_pct_exclusive": round(-max_weekly_loss_pct, 4)},
+            inputs={"weekly_loss_brake_ratio": eff.weekly_loss_brake},
+            reason=by_id["G13"].detail,
+        ),
+        GateEvaluation(
+            gate_id="G14",
+            gate_name=by_id["G14"].name,
+            status=_rule_status("G14"),
+            observed={"daily_llm_cost_usd": round(daily_llm_cost_usd, 6)},
+            threshold={"daily_llm_budget_usd": eff.daily_llm_budget_usd},
+            inputs={"run_date": run_date},
+            reason=by_id["G14"].detail,
+        ),
+    ]
+
+
+def format_candidate_gate_log(gate_res: GateResult) -> str:
+    """Format a compact single-line gate summary for logs."""
+    ev_map = {ev.gate_id: ev for ev in gate_res.evaluations}
+    parts: list[str] = []
+
+    def _fmt_part(gid: str) -> str:
+        ev = ev_map[gid]
+        if gid == "G3":
+            return f"G3={ev.status}"
+        if gid == "G6":
+            obs = ev.observed
+            thr = ev.threshold
+            cmp = ">=" if ev.status == "PASS" else "<"
+            return (
+                f"G6={ev.status}(net_rr={obs.get('net_rr', 0)}{cmp}{thr.get('min_rr', 2.0)} "
+                f"method={obs.get('target_method', 'unknown')})"
+            )
+        if gid == "G8":
+            obs = ev.observed
+            thr = ev.threshold
+            cmp = ">=" if ev.status == "PASS" else "<"
+            return f"G8={ev.status}({obs.get('weighted_total', 0)}{cmp}{thr.get('min_score', 3.5)})"
+        if gid == "G9":
+            obs = ev.observed
+            return f"G9={ev.status}({obs.get('buy_votes', 0)}/{obs.get('total_samples', 0)})"
+        return f"{gid}={ev.status}"
+
+    always_show = ("G3", "G6", "G8", "G9")
+    for gid in always_show:
+        if gid in ev_map:
+            parts.append(_fmt_part(gid))
+    for ev in gate_res.evaluations:
+        if ev.gate_id not in always_show and ev.status != "PASS":
+            parts.append(_fmt_part(ev.gate_id))
+
+    return f"[gate][{gate_res.symbol}] " + " ".join(parts)
+
+
+def compute_gate_funnel_counts(
+    *,
+    scanned_count: int,
+    candidates_count: int,
+    researched_count: int,
+    buy_proposals_count: int,
+    passed_all_gates_count: int,
+    queued_count: int,
+    gate_results: list[GateResult],
+) -> dict[str, Any]:
+    """Compute run-level funnel counts plus per-gate PASS/FAIL/UNKNOWN breakdown."""
+    per_gate: dict[str, dict[str, int]] = {
+        f"G{i}": {"PASS": 0, "FAIL": 0, "UNKNOWN": 0}
+        for i in range(1, 15)
+    }
+    candidates_with_unknown = 0
+    unknown_gate_ids: set[str] = set()
+
+    for res in gate_results:
+        has_unknown = False
+        for ev in res.evaluations:
+            bucket = per_gate.setdefault(ev.gate_id, {"PASS": 0, "FAIL": 0, "UNKNOWN": 0})
+            if ev.status in bucket:
+                bucket[ev.status] += 1
+            if ev.status == "UNKNOWN":
+                has_unknown = True
+                unknown_gate_ids.add(ev.gate_id)
+        if has_unknown:
+            candidates_with_unknown += 1
+
+    return {
+        "scanned": scanned_count,
+        "candidates": candidates_count,
+        "researched": researched_count,
+        "buy_proposals": buy_proposals_count,
+        "passed_all_gates": passed_all_gates_count,
+        "queued": queued_count,
+        "gated_candidates": len(gate_results),
+        "candidates_with_unknown": candidates_with_unknown,
+        "unknown_gates": sorted(unknown_gate_ids),
+        "per_gate": per_gate,
+    }
+
+
+def format_funnel_summary(funnel: dict[str, Any]) -> str:
+    """Format the per-run funnel and per-gate FAIL/UNKNOWN summary line."""
+    per_gate = funnel.get("per_gate", {})
+    gate_parts = [
+        f"{gid}:F={counts.get('FAIL', 0)}/U={counts.get('UNKNOWN', 0)}"
+        for gid, counts in per_gate.items()
+        if counts.get("FAIL", 0) > 0 or counts.get("UNKNOWN", 0) > 0
+    ]
+    gate_str = " ".join(gate_parts) if gate_parts else "none"
+    return (
+        "[gate][funnel] "
+        f"scanned={funnel.get('scanned', 0)} "
+        f"candidates={funnel.get('candidates', 0)} "
+        f"researched={funnel.get('researched', 0)} "
+        f"buy_proposals={funnel.get('buy_proposals', 0)} "
+        f"passed_all={funnel.get('passed_all_gates', 0)} "
+        f"queued={funnel.get('queued', 0)} | "
+        f"gate_issues=[{gate_str}]"
     )
 
 

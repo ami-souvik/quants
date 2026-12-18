@@ -28,6 +28,8 @@ Every table is scoped by `instance_id` (default `'main'`).
 | `wallet_transactions` | `PaperWallet` (`on_transaction` hook) | Audit / multi-tenant cash history | `tx_id` (`instance_id`) | `004_wallet.sql` |
 | `bhavcopy_bars` | `sync_bhavcopy_history` / Step 0 | Steps 0–4 (raw execution & adjusted scan/TA) | `(trade_date, symbol, series)` | `005_bhavcopy_bars.sql` |
 | `bhavcopy_ingest_log` | `upsert_bhavcopy_bars` | Coverage & SHA-256 audit | `trade_date` | `005_bhavcopy_bars.sql` |
+| `gate_evaluations` | Step 5 (`decide.py`) | Audit queries, `v_gate_failures_7d`, `v_g6_detail` | `(instance_id, date, symbol, gate_id)` | `006_gate_evaluations_and_run_context.sql` |
+| `run_context` | Step 6 / Runner | Audit queries, funnel & effective rules snapshot | `(instance_id, date)` | `006_gate_evaluations_and_run_context.sql` |
 
 ## Migrations
 
@@ -36,6 +38,7 @@ Every table is scoped by `instance_id` (default `'main'`).
 3. `supabase/migrations/003_autopilot_v1.sql` — Autopilot v1 tables, `instance_id`, exit tracking on `positions`/`trades`.
 4. `supabase/migrations/004_wallet.sql` — Persistent `wallet_transactions` audit ledger per `instance_id`.
 5. `supabase/migrations/005_bhavcopy_bars.sql` — Shared `bhavcopy_bars` OHLCV + delivery store and `bhavcopy_ingest_log` audit table.
+6. `supabase/migrations/006_gate_evaluations_and_run_context.sql` — Per-gate `gate_evaluations` table, `run_context` snapshot table, and read-only views `v_gate_failures_7d` & `v_g6_detail`.
 
 ## Where in code
 - [schema.sql](file:///Users/macbookair/Documents/projects/quants/supabase/schema.sql)

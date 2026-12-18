@@ -169,8 +169,10 @@ def compute_levels_and_size(
     min_target1 = entry_high + 2.1 * stop_distance
     if resistances_above and resistances_above[0] >= entry_high + 1.5 * stop_distance:
         target1 = round(resistances_above[0], 2)
+        target_method = "resistance"
     else:
         target1 = round(min_target1, 2)
+        target_method = "measured_move"
 
     # Target 2: measured move (entry_high + 1.5 * (target1 - entry_high))
     measured_move = target1 + 0.5 * (target1 - entry_high)
@@ -184,7 +186,9 @@ def compute_levels_and_size(
     gross_rr = round(gross_reward / stop_distance, 2) if stop_distance > 0 else 0.0
 
     # Estimate round-trip cost per share (~28 bps + 6 bps slippage = ~34 bps)
-    cost_per_share = entry_high * (eff.round_trip_cost_bps / 10_000) + target1 * (3.0 / 10_000)
+    cost_entry_component = entry_high * (eff.round_trip_cost_bps / 10_000)
+    cost_exit_slippage_component = target1 * (3.0 / 10_000)
+    cost_per_share = cost_entry_component + cost_exit_slippage_component
     net_reward = max(0.0, gross_reward - cost_per_share)
     net_risk = stop_distance + cost_per_share
     net_rr = round(net_reward / net_risk, 2) if net_risk > 0 else 0.0
@@ -245,5 +249,15 @@ def compute_levels_and_size(
             "risk_budget_inr": round(risk_budget_inr, 2),
             "risk_qty": risk_qty,
             "cap_qty": cap_qty,
+            "target_method": target_method,
+            "resistances_considered": [round(r, 2) for r in resistances_above],
+            "stop_distance": round(stop_distance, 4),
+            "gross_reward": round(gross_reward, 4),
+            "cost_entry_component": round(cost_entry_component, 4),
+            "cost_exit_slippage_component": round(cost_exit_slippage_component, 4),
+            "cost_per_share": round(cost_per_share, 4),
+            "net_reward": round(net_reward, 4),
+            "net_risk": round(net_risk, 4),
+            "round_trip_cost_bps": eff.round_trip_cost_bps,
         },
     )

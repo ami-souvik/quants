@@ -38,6 +38,7 @@ class TickerState(TypedDict):
     scorecard_output: dict | None
     pm_output: dict | None
     pm_samples: list[str]
+    pm_sample_details: list[dict]
     lessons_context: str
 
     # Ledger result (populated by ledger_execute node)
@@ -81,6 +82,7 @@ def empty_ticker_state(ticker: str, company_name: str, sector: str) -> TickerSta
         scorecard_output=None,
         pm_output=None,
         pm_samples=[],
+        pm_sample_details=[],
         lessons_context="",
         simulated_fill=None,
         skip_reason=None,

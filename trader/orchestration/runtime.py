@@ -25,7 +25,7 @@ from trader.ingestion.corporate_actions import fetch_corporate_actions
 from trader.ingestion.fii_dii import fetch_fii_dii_flows
 from trader.ingestion.market_data import fetch_eod_ohlcv, fetch_nifty50_index
 from trader.ingestion.news import fetch_news_for_ticker
-from trader.ingestion.restrictions import check_restriction_status
+from trader.ingestion.restrictions import check_restriction_status, get_restriction_meta
 from trader.orchestration.graph import build_ticker_graph
 
 logger = logging.getLogger(__name__)
@@ -179,6 +179,11 @@ class LiveRuntime:
     def check_restriction(self, symbol: str, trade_date: str, *, include_series: bool = False) -> str:
         series = self.get_symbol_series(symbol) if include_series else ""
         return check_restriction_status(symbol, trade_date, series=series)
+
+    def get_restriction_diagnostic(self, symbol: str, trade_date: str, *, include_series: bool = False) -> dict[str, Any]:
+        series = self.get_symbol_series(symbol) if include_series else ""
+        src, err = get_restriction_meta(trade_date, series=series)
+        return {"source": src, "error": err, "series": series or "EQ"}
 
     def build_graph(self, ledger: Any, daily_cost_ref: list[float], trade_date: str):
         return build_ticker_graph(ledger, daily_cost_ref, trade_date)

@@ -91,6 +91,9 @@ class MockRuntime:
     def check_restriction(self, symbol: str, trade_date: str, *, include_series: bool = False) -> str:
         return "CLEAR"
 
+    def get_restriction_diagnostic(self, symbol: str, trade_date: str, *, include_series: bool = False) -> dict[str, Any]:
+        return {"source": "mock_runtime", "error": None, "series": get_ticker_meta(symbol).series}
+
     def build_graph(self, ledger: Any, daily_cost_ref: list[float], trade_date: str) -> MockTickerGraph:
         return MockTickerGraph()
 

@@ -11,9 +11,10 @@ import {
   TableHeader,
   TableRow,
 } from "@polaris-frame/ui";
+import { StatTile } from "@/components/StatTile";
 import { StatusChip } from "@/components/StatusChip";
 import { getServerSelectedDate } from "@/lib/server-date";
-import { getWatchlist } from "@/lib/supabase-data";
+import { getRunContext, getWatchlist } from "@/lib/supabase-data";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 60;
@@ -21,13 +22,24 @@ export const revalidate = 60;
 export default async function WatchlistPage() {
   const selectedDate = getServerSelectedDate();
   let data = null;
+  let runContext = null;
   let error: string | null = null;
 
   try {
-    data = await getWatchlist(selectedDate);
+    [data, runContext] = await Promise.all([
+      getWatchlist(selectedDate),
+      getRunContext(selectedDate),
+    ]);
   } catch (err) {
     error = err instanceof Error ? err.message : "Database offline";
   }
+
+  const funnel = runContext?.funnel;
+  const gateIssues = funnel
+    ? Object.entries(funnel.per_gate ?? {}).filter(
+        ([, c]) => (c?.FAIL ?? 0) > 0 || (c?.UNKNOWN ?? 0) > 0
+      )
+    : [];
 
   return (
     <div className="space-y-4">
@@ -39,7 +51,51 @@ export default async function WatchlistPage() {
             ? `Candidates for ${data.date} from breakouts, results, order wins & FII/DII flows`
             : "Pre-market / post-close candidate scan"
         }
+        actions={
+          <Link
+            href="/report"
+            className="inline-flex min-h-[44px] items-center border border-black/[0.15] px-4 text-[13px] font-medium text-[#101010] hover:bg-[#f7f7f7]"
+          >
+            View Report →
+          </Link>
+        }
       />
+
+      {!error && runContext && funnel && (
+        <Card
+          title="Run Funnel & Gate Summary"
+          subtitle={`Run ${runContext.date}${runContext.git_sha ? ` · sha ${runContext.git_sha}` : ""}`}
+        >
+          <div className="space-y-3">
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
+              <StatTile label="Scanned" value={funnel.scanned} />
+              <StatTile label="Candidates" value={funnel.candidates} />
+              <StatTile label="Researched" value={funnel.researched} />
+              <StatTile label="BUY Proposals" value={funnel.buy_proposals} />
+              <StatTile label="Passed All" value={funnel.passed_all_gates} />
+              <StatTile label="Queued" value={funnel.queued} />
+            </div>
+            <div className="flex flex-wrap items-center gap-2 text-[11.5px]">
+              <span className="text-[11px] font-medium uppercase tracking-wider text-[#616161]">
+                Gate blocks
+              </span>
+              {gateIssues.length === 0 ? (
+                <Badge tone="success">None</Badge>
+              ) : (
+                gateIssues.map(([gid, c]) => (
+                  <Badge
+                    key={gid}
+                    tone={(c?.UNKNOWN ?? 0) > 0 ? "warning" : "critical"}
+                  >
+                    {gid}: {c?.FAIL ?? 0} FAIL
+                    {(c?.UNKNOWN ?? 0) > 0 ? ` · ${c.UNKNOWN} UNKNOWN` : ""}
+                  </Badge>
+                ))
+              )}
+            </div>
+          </div>
+        </Card>
+      )}
 
       {error ? (
         <Card title="API Offline">

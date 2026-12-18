@@ -4,7 +4,7 @@ NSE trading-holiday calendar and corporate event window checks (WS4 / G10).
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, timedelta
 
 logger = logging.getLogger(__name__)
@@ -45,6 +45,9 @@ class EventCheckResult:
     calendar_readable: bool
     has_upcoming_event: bool
     event_detail: str = ""
+    events_found: list[dict[str, str]] = field(default_factory=list)
+    source: str = ""
+    error: str = ""
 
 
 def check_corporate_events(
@@ -66,6 +69,8 @@ def check_corporate_events(
 
     if calendar_source is not None:
         events = calendar_source.get(symbol.upper(), [])
+        events_found: list[dict[str, str]] = []
+        first_match_detail = ""
         for ev in events:
             ev_date_str = str(ev.get("date", ""))
             if not ev_date_str:
@@ -74,13 +79,24 @@ def check_corporate_events(
                 ev_dt = date.fromisoformat(ev_date_str[:10])
             except ValueError:
                 continue
-            if start_dt <= ev_dt <= end_dt:
-                return EventCheckResult(
-                    calendar_readable=True,
-                    has_upcoming_event=True,
-                    event_detail=f"{ev.get('type', 'Event')} on {ev_dt.isoformat()}",
-                )
-        return EventCheckResult(calendar_readable=True, has_upcoming_event=False)
+            ev_type = str(ev.get("type", "Event"))
+            events_found.append({"type": ev_type, "date": ev_dt.isoformat()})
+            if start_dt <= ev_dt <= end_dt and not first_match_detail:
+                first_match_detail = f"{ev_type} on {ev_dt.isoformat()}"
+        if first_match_detail:
+            return EventCheckResult(
+                calendar_readable=True,
+                has_upcoming_event=True,
+                event_detail=first_match_detail,
+                events_found=events_found,
+                source="calendar_source",
+            )
+        return EventCheckResult(
+            calendar_readable=True,
+            has_upcoming_event=False,
+            events_found=events_found,
+            source="calendar_source",
+        )
 
     # Live yfinance calendar lookup
     try:
@@ -89,7 +105,13 @@ def check_corporate_events(
         ticker_obj = yf.Ticker(f"{symbol.upper()}.NS")
         cal = ticker_obj.calendar
         if cal is None:
-            return EventCheckResult(calendar_readable=False, has_upcoming_event=False, event_detail="Calendar unavailable")
+            return EventCheckResult(
+                calendar_readable=False,
+                has_upcoming_event=False,
+                event_detail="Calendar unavailable",
+                source="yfinance",
+                error="Calendar unavailable",
+            )
 
         # yfinance returns a dict or DataFrame depending on version
         dates_to_check: list[tuple[str, date]] = []
@@ -107,18 +129,28 @@ def check_corporate_events(
                 elif isinstance(val, date):
                     dates_to_check.append((key, val))
 
+        events_found = [{"type": label, "date": ev_dt.isoformat()} for label, ev_dt in dates_to_check]
         for label, ev_dt in dates_to_check:
             if start_dt <= ev_dt <= end_dt:
                 return EventCheckResult(
                     calendar_readable=True,
                     has_upcoming_event=True,
                     event_detail=f"{label} on {ev_dt.isoformat()}",
+                    events_found=events_found,
+                    source="yfinance",
                 )
-        return EventCheckResult(calendar_readable=True, has_upcoming_event=False)
+        return EventCheckResult(
+            calendar_readable=True,
+            has_upcoming_event=False,
+            events_found=events_found,
+            source="yfinance",
+        )
     except Exception as exc:
         logger.warning("[calendar] Failed to read calendar for %s: %s", symbol, exc)
         return EventCheckResult(
             calendar_readable=False,
             has_upcoming_event=False,
             event_detail=f"Calendar fetch error: {exc}",
+            source="yfinance",
+            error=str(exc),
         )

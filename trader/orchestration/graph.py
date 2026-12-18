@@ -325,6 +325,7 @@ def _build_pm_node(ledger: "PaperTradingLedger", daily_cost_ref: list[float]):
         return {
             "pm_output": pm_output.model_dump(),
             "pm_samples": list(getattr(pm_agent, "last_sample_decisions", [])),
+            "pm_sample_details": list(getattr(pm_agent, "last_sample_details", [])),
             "tokens_used": tokens_used,
             "errors": errors,
             "processing_time_ms": state.get("processing_time_ms", 0) + elapsed,

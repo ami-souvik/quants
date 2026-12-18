@@ -809,12 +809,38 @@ export async function getStockDeepDive(
   const rRow = resQuery.rows[0] ?? null;
   const gRow = gateQuery.rows[0] ?? null;
   const wlRow = wlQuery.rows[0] ?? null;
+  const resolvedDate = rRow?.date ?? gRow?.date ?? dateStr ?? null;
+
+  let evaluations: import("@/lib/api").GateEvaluationItem[] = [];
+  if (resolvedDate) {
+    try {
+      const evalRes = await pool.query(
+        `SELECT gate_id, gate_name, status, observed, threshold, inputs, reason
+         FROM gate_evaluations
+         WHERE instance_id = $1 AND symbol = $2 AND date = $3::date
+         ORDER BY CAST(SUBSTRING(gate_id FROM 2) AS INTEGER) ASC, gate_id ASC`,
+        [INSTANCE_ID, sym, resolvedDate]
+      );
+      evaluations = evalRes.rows.map((ev) => ({
+        gate_id: String(ev.gate_id ?? ""),
+        gate_name: String(ev.gate_name ?? ""),
+        status: String(ev.status ?? "FAIL"),
+        observed: ev.observed && typeof ev.observed === "object" ? ev.observed : {},
+        threshold: ev.threshold && typeof ev.threshold === "object" ? ev.threshold : {},
+        inputs: ev.inputs && typeof ev.inputs === "object" ? ev.inputs : {},
+        reason: String(ev.reason ?? ""),
+      }));
+    } catch {
+      // Migration 006 may not be applied yet — keep rendering legacy gate_results safely.
+      evaluations = [];
+    }
+  }
 
   return {
     symbol: sym,
     name: wlRow?.name ?? sym,
     sector: wlRow?.sector ?? "",
-    date: rRow?.date ?? gRow?.date ?? dateStr ?? null,
+    date: resolvedDate,
     research: rRow
       ? {
           thesis: rRow.thesis ?? [],
@@ -825,14 +851,66 @@ export async function getStockDeepDive(
           raw_agents: rRow.raw_agents ?? {},
         }
       : null,
-    gate: gRow
+    gate: gRow || evaluations.length > 0
       ? {
-          outcome: gRow.outcome ?? "SKIPPED",
-          rules: Array.isArray(gRow.rules) ? gRow.rules : [],
-          failing_rules: Array.isArray(gRow.failing_rules) ? gRow.failing_rules : [],
+          outcome: gRow?.outcome ?? (evaluations.every((e) => e.status === "PASS") ? "QUEUED" : "SKIPPED"),
+          rules: Array.isArray(gRow?.rules) ? gRow.rules : [],
+          failing_rules: Array.isArray(gRow?.failing_rules) ? gRow.failing_rules : [],
+          evaluations,
         }
       : null,
   };
+}
+
+export async function getRunContext(
+  dateStr?: string
+): Promise<import("@/lib/api").RunContextSummary | null> {
+  assertDatabaseUrl();
+  const pool = getPool();
+  try {
+    const res = dateStr
+      ? await pool.query(
+          `SELECT date::text, git_sha, agent_models, effective_rules, funnel, updated_at
+           FROM run_context
+           WHERE instance_id = $1 AND date = $2::date
+           LIMIT 1`,
+          [INSTANCE_ID, dateStr]
+        )
+      : await pool.query(
+          `SELECT date::text, git_sha, agent_models, effective_rules, funnel, updated_at
+           FROM run_context
+           WHERE instance_id = $1
+           ORDER BY date DESC
+           LIMIT 1`,
+          [INSTANCE_ID]
+        );
+    const row = res.rows[0];
+    if (!row) return null;
+    const rawFunnel = row.funnel && typeof row.funnel === "object" ? row.funnel : {};
+    return {
+      date: String(row.date),
+      git_sha: String(row.git_sha ?? ""),
+      agent_models: row.agent_models && typeof row.agent_models === "object" ? row.agent_models : {},
+      effective_rules: row.effective_rules && typeof row.effective_rules === "object" ? row.effective_rules : {},
+      funnel: {
+        scanned: num(rawFunnel.scanned, 0),
+        candidates: num(rawFunnel.candidates, 0),
+        researched: num(rawFunnel.researched, 0),
+        buy_proposals: num(rawFunnel.buy_proposals, 0),
+        passed_all_gates: num(rawFunnel.passed_all_gates, 0),
+        queued: num(rawFunnel.queued, 0),
+        gated_candidates: num(rawFunnel.gated_candidates, 0),
+        candidates_with_unknown: num(rawFunnel.candidates_with_unknown, 0),
+        unknown_gates: Array.isArray(rawFunnel.unknown_gates) ? rawFunnel.unknown_gates : [],
+        per_gate: rawFunnel.per_gate && typeof rawFunnel.per_gate === "object" ? rawFunnel.per_gate : {},
+      },
+      updated_at:
+        row.updated_at instanceof Date ? row.updated_at.toISOString() : row.updated_at ?? null,
+    };
+  } catch {
+    // Migration 006 may not be applied yet.
+    return null;
+  }
 }
 
 export async function getPendingOrders(): Promise<import("@/lib/api").PendingOrder[]> {

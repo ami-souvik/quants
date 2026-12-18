@@ -12,7 +12,15 @@ import logging
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
-from trader.autopilot.gate import evaluate_autopilot_gate, rank_and_select_candidates
+from trader.alerts.slack import AlertEvent
+from trader.autopilot.gate import (
+    GateResult,
+    compute_gate_funnel_counts,
+    evaluate_autopilot_gate,
+    format_candidate_gate_log,
+    format_funnel_summary,
+    rank_and_select_candidates,
+)
 from trader.config.rules import EffectiveRules
 from trader.discovery.calendar import EventCheckResult
 from trader.discovery.scanner import Candidate
@@ -27,6 +35,10 @@ class DecideStepResult:
     selected_orders: list[dict[str, Any]] = field(default_factory=list)
     watchlist_records: list[dict[str, Any]] = field(default_factory=list)
     research_records: list[dict[str, Any]] = field(default_factory=list)
+    gate_evaluations: list[dict[str, Any]] = field(default_factory=list)
+    gate_results: list[GateResult] = field(default_factory=list)
+    funnel: dict[str, Any] = field(default_factory=dict)
+    unknown_alert_event: AlertEvent | None = None
 
 
 def run_decide_step(
@@ -42,6 +54,8 @@ def run_decide_step(
     db: Any,
     event_check_fn: Callable[[str], EventCheckResult],
     restriction_status_fn: Callable[[str], str],
+    restriction_meta_fn: Callable[[str], dict[str, Any]] | None = None,
+    scanned_count: int = 0,
 ) -> DecideStepResult:
     """
     Compute deterministic levels & sizing, evaluate G1..G14, persist gate_results
@@ -95,6 +109,20 @@ def run_decide_step(
         rest_status = restriction_status_fn(ticker)
         if cand.series.upper() == "BE":
             rest_status = "RESTRICTED"
+        rmeta = dict(restriction_meta_fn(ticker)) if restriction_meta_fn else {"series": cand.series}
+        if cand.series.upper() == "BE":
+            rmeta["series"] = "BE"
+            rmeta["source"] = rmeta.get("source") or "bhavcopy_series"
+        avg_tv_cr = float(mdata.get("avg_traded_value_cr", cand.avg_traded_value_cr))
+        if not mdata.get("bars") and avg_tv_cr <= 0:
+            rmeta["liquidity_missing"] = True
+        cb_meta = {
+            "drawdown_triggered": cb_status.drawdown_triggered,
+            "concentration_triggered": cb_status.concentration_triggered,
+            "sector_cap_triggered": cb_status.sector_cap_triggered,
+            "llm_cost_triggered": cb_status.llm_cost_triggered,
+            "restricted_triggered": cb_status.restricted_triggered,
+        }
         ev_check = event_check_fn(ticker)
         recently_stopped = ticker in stopped_out_dates
 
@@ -117,15 +145,25 @@ def run_decide_step(
             circuit_breaker_reason=", ".join(cb_status.active_names()),
             is_restricted=(rest_status == "RESTRICTED"),
             restriction_status=rest_status,
-            avg_traded_value_cr=float(mdata.get("avg_traded_value_cr", cand.avg_traded_value_cr)),
+            avg_traded_value_cr=avg_tv_cr,
             event_check=ev_check,
             data_is_fresh=True,
             is_circuit_locked=False,
             recently_stopped_out=recently_stopped,
             weekly_return_pct=weekly_return_pct,
             daily_llm_cost_usd=daily_llm_cost_usd,
+            scorecard_output=sc_out,
+            pm_sample_details=state.get("pm_sample_details"),
+            restriction_meta=rmeta,
+            circuit_breaker_meta=cb_meta,
+            latest_bar_date=str(mdata.get("latest_bar_date", "")),
         )
         db.put_gate_result(gate_res.as_dict())
+        res.gate_results.append(gate_res)
+        res.gate_evaluations.extend(
+            ev.as_dict(symbol=ticker, date=trade_date) for ev in gate_res.evaluations
+        )
+        logger.info(format_candidate_gate_log(gate_res))
 
         wl_item = {
             "date": trade_date,
@@ -188,4 +226,46 @@ def run_decide_step(
             wl_by_sym[sym]["skip_reasons"] = ["no slot"]
 
     res.watchlist_records = list(wl_by_sym.values())
+
+    if res.gate_evaluations and hasattr(db, "put_gate_evaluations"):
+        try:
+            db.put_gate_evaluations(res.gate_evaluations)
+        except Exception as exc:
+            logger.warning("[step5] Failed to persist gate_evaluations (non-fatal): %s", exc)
+
+    researched_count = sum(
+        1 for c in candidates if (ticker_states.get(c.symbol, {}).get("pm_output") is not None)
+    )
+    buy_proposals_count = sum(
+        1
+        for c in candidates
+        if ((ticker_states.get(c.symbol, {}).get("pm_output") or {}).get("decision") == "BUY")
+    )
+    funnel = compute_gate_funnel_counts(
+        scanned_count=scanned_count or len(candidates),
+        candidates_count=len(candidates),
+        researched_count=researched_count,
+        buy_proposals_count=buy_proposals_count,
+        passed_all_gates_count=len(gate_passing),
+        queued_count=len(res.selected_orders),
+        gate_results=res.gate_results,
+    )
+    res.funnel = funnel
+    logger.info(format_funnel_summary(funnel))
+
+    gated_cnt = funnel.get("gated_candidates", 0)
+    unknown_cnt = funnel.get("candidates_with_unknown", 0)
+    if gated_cnt > 0 and (unknown_cnt / gated_cnt) > 0.30:
+        res.unknown_alert_event = AlertEvent(
+            kind="GATE_DATA_UNKNOWN",
+            severity="URGENT",
+            run_date=trade_date,
+            payload={
+                "candidates_with_unknown": unknown_cnt,
+                "total_candidates": gated_cnt,
+                "pct_unknown": round(100.0 * unknown_cnt / gated_cnt, 1),
+                "unknown_gates": funnel.get("unknown_gates", []),
+            },
+        )
+
     return res
