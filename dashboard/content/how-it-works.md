@@ -81,7 +81,7 @@ Because of that, this system draws a hard wall between **AI judgment** and **det
 
 | What AI (LLMs) Is Allowed to Do | What Deterministic Python Code Owns (100%) |
 | --- | --- |
-| Read 24h news headlines & gauge sentiment | Downloading & validating official NSE price data |
+| Read last ~72h news headlines (weighted by `age_hours`) & gauge sentiment | Downloading & validating official NSE price data |
 | Interpret chart indicators & trends | Filtering eligible companies & detecting splits/bonuses |
 | Review financial ratios & institutional flows | Calculating entry zone, stop-loss, Target 1 & Target 2 |
 | Argue the bull (pro) and bear (con) cases | Calculating share quantity & rupee position size |
@@ -254,15 +254,15 @@ You can test how the exact same screening rules would have behaved over the past
 For each shortlisted candidate (up to 8 per day, processed one at a time while `daily_cost_usd < DAILY_LLM_BUDGET_USD`), the system runs a structured **LangGraph** research assembly line. Before calling any AI model, it checks restriction status and quiet guards.
 
 1. **`NewsSentimentAgent` (The News Reader)**  
-   Reads the last 24 hours of deduplicated headlines for the company (from 18 Indian financial/exchange RSS feeds) and scores overall sentiment (`0–1`), label (`BULLISH`, `SLIGHTLY_BULLISH`, `NEUTRAL`, `SLIGHTLY_BEARISH`, `BEARISH`), key events, and data quality.
+   Reads the last ~72 hours of deduplicated headlines for the company (from 18 Indian financial/exchange RSS feeds, with a Google News RSS fallback when primary feeds return no hits). Each article includes `age_hours` so fresh news weighs more than older items; if no headlines exist, it reports `NEUTRAL` / `LOW` (quiet news flow, rather than treating it as a broken feed).
 2. **`TechnicalAgent` (The Chart Reader)**  
    Reviews price history and computed technical indicators (`RSI-14`, `SMA 5/20/50`, `EMA 12/26`, `MACD`, `Bollinger Bands`, `ATR`, `ADX`, `VWAP`, and volume ratio) to output a chart view (`BUY`, `HOLD`, `SELL`, `EXIT_LONG`), trend, momentum, and volume signal.
 3. **`FundamentalsAgent` (The Financial Health Analyst)**  
-   Looks at company valuation and financial health ratios (`P/E`, `P/B`, `RoE`, debt-to-equity, revenue growth), plus **FII/DII flows** (whether big foreign and Indian institutions are net buying or selling) and macro context (RBI rate, USD/INR, Nifty 1D/5D moves). Outputs `BULLISH`, `NEUTRAL`, or `BEARISH`, valuation tag, and red flags.
+   Looks at cached `yfinance` company ratios (`P/E`, `P/B`, `RoE`, debt-to-equity, revenue growth, plus insider holding as a promoter-holding proxy, tagged with `as_of_date` and `data_staleness_days`), **FII/DII flows** (whether big foreign and Indian institutions are net buying or selling), real sector/macro headlines (`fetch_sector_news` when ticker news is quiet), and macro context (RBI rate, USD/INR, Nifty 1D/5D moves). Outputs `BULLISH`, `NEUTRAL`, or `BEARISH`, valuation tag, and red flags.
 4. **`BullBearAgent` (The Devil's Advocate Debate)**  
    Takes all three analyst reports and writes a structured **bull case** (up to 3 reasons to buy) vs **bear case** (up to 3 reasons *not* to buy), names a `debate_winner` (`BULL`, `BEAR`, or `DRAW`), and highlights the single biggest risk. This prevents groupthink.
 5. **`PortfolioManagerAgent` (The Proposal Maker — 3-Vote Panel)**  
-   Reads everything and votes **3 separate times** (`pm_samples`) to measure consistency — like asking three judges independently instead of trusting one lucky roll of the dice. If confidence falls below `0.50`, it escalates to the configured escalation model (`AGENT_MODEL_PORTFOLIO_MANAGER_ESCALATION`). Gate `G9` requires **unanimous `3/3 BUY` votes**. *(It never calculates final share counts or places fills.)*
+   Reads every analyst report, the stock's **current closing price and 1-day return**, and live portfolio state, then votes **3 separate times** (`pm_samples`) to measure consistency — like asking three judges independently instead of trusting one lucky roll of the dice. If confidence falls below `0.50`, it escalates to the configured escalation model (`AGENT_MODEL_PORTFOLIO_MANAGER_ESCALATION`). Gate `G9` requires **unanimous `3/3 BUY` votes**. *(Final share counts, levels, and fills are always owned by Python.)*
 6. **`ScorecardAgent` (The Grader — 1 to 5 Stars)**  
    Scores the company from `1` (weak) to `5` (outstanding) on 6 criteria, attaches sourced thesis bullets (up to 3), risks, and "kill conditions" (events that would break the thesis). **Python code** — not the AI — calculates the weighted average:
 
@@ -430,8 +430,9 @@ Many beginner simulators pretend trading is free and show fake profits. In India
 - **Official NSE Bhavcopy (`bhavcopy.py`, `eod_store.py`, `nse/`):** Primary prices come straight from `nsearchives.nseindia.com` (`sec_bhavdata_full_{ddmmyyyy}.csv`, falling back to UDiFF Common Bhavcopy ZIP + `MTO` delivery file) via a custom resilient HTTP client (cookie warm-up, browser headers, timeouts, exponential-backoff retries).
   - Existing Nifty 500 execution uses **`bhavcopy_bars`** (raw prices for Steps 1–3, backward-adjusted prices at 3% threshold for Step 4 indicators).
   - Full-EQ deterministic screening uses **`eod_bars`** (all `EQ` stocks, >2% corporate-action back-adjustment + 5-session cooldown).
-  - `yfinance` serves only as a cloud-block single-day fallback and for fundamental ratios / event calendars.
-- **18 RSS News Feeds (`news.py`, `dedup.py`):** Pulls titles, links, and short summaries (never full article bodies) from **NSE Official** (6 feeds), **Economic Times** (6), **Livemint** (2), and **Business Standard** (4). Duplicate stories are collapsed using `rapidfuzz` `token_set_ratio` at an `85%` similarity threshold.
+  - `yfinance` serves as a cloud-block single-day price fallback, for **7-day cached fundamental ratios** (`trader/ingestion/fundamentals.py`, with `as_of_date`, `data_staleness_days`, and `heldPercentInsiders` labeled as a promoter-holding proxy), and for event calendars (`G10`).
+- **18 RSS News Feeds + Fallback (`news.py`, `dedup.py`):** Pulls titles, links, and short summaries (never full article bodies) from **NSE Official** (6 feeds), **Economic Times** (6), **Livemint** (2), and **Business Standard** (4), cached **once per feed for 1 hour** so all candidates reuse the same downloads. Matches tickers via manual aliases, auto-normalized company names (stripping legal/generic suffixes like `Limited` or `Industries`), and word-boundary regex for short symbols (`<= 4` chars), over a **~72-hour window** anchored to `trade_date` with `age_hours` attached. If all 18 primary feeds return 0 hits, falls back to a Google News RSS query. Duplicate stories are collapsed using `rapidfuzz` `token_set_ratio` at an `85%` similarity threshold, and `fetch_sector_news` supplies macro/sector headlines to `FundamentalsAgent` when ticker news is quiet.
+- **Historical `TRADE_DATE` Caveat:** Price bars, indicators, levels, and the deterministic screen are strictly point-in-time (`<= trade_date`). External feeds (`yfinance` fundamentals/calendars, live RSS feeds, NSE FII/DII, and ASM/GSM lists) reflect the **current** snapshot only — use `replay_screen.py` for multi-month historical testing.
 
 ### Failure Safety & Alerting
 - **Idempotency everywhere:** Every table has a unique key (e.g., `(instance_id, date, symbol)`). Rerunning a job never duplicates positions, fills, alerts, wallet rows, or funnel records.
