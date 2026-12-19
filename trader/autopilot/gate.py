@@ -183,6 +183,323 @@ def _is_fund_supportive(fund: dict[str, Any]) -> bool:
     return str(fund.get("fundamental_bias", "")).upper() == "BULLISH"
 
 
+def _finalize_eval(ev: GateEvaluation) -> GateEvaluation:
+    val, thr_num = _extract_numeric_pair(ev)
+    ev.value = val
+    ev.threshold_num = thr_num
+    ev.cause = _classify_cause(ev)
+    return ev
+
+
+def evaluate_g3_clean_liquid(
+    *,
+    symbol: str,
+    eff: EffectiveRules,
+    is_restricted: bool = False,
+    restriction_status: str = "CLEAR",
+    avg_traded_value_cr: float = 0.0,
+    restriction_meta: dict[str, Any] | None = None,
+) -> tuple[GateRuleResult, GateEvaluation]:
+    """Pure deterministic check for G3: Not ASM/GSM/T2T (UNKNOWN fails closed) & liquid."""
+    eff_restricted = is_restricted or (restriction_status in ("RESTRICTED", "UNKNOWN"))
+    g3_ok = (not eff_restricted) and (avg_traded_value_cr >= eff.min_avg_traded_value_cr)
+    if is_restricted or restriction_status == "RESTRICTED":
+        g3_detail = "Stock on ASM/GSM/T2T list"
+    elif restriction_status == "UNKNOWN":
+        g3_detail = "ASM/GSM list unreachable (fail closed)"
+    elif avg_traded_value_cr < eff.min_avg_traded_value_cr:
+        g3_detail = f"20D avg traded value ₹{avg_traded_value_cr:.1f} Cr < ₹{eff.min_avg_traded_value_cr:.1f} Cr"
+    else:
+        g3_detail = f"Clean & liquid (₹{avg_traded_value_cr:.1f} Cr/day)"
+    rule_res = GateRuleResult(id="G3", name="Clean & liquid", passed=g3_ok, detail=g3_detail)
+
+    rmeta = restriction_meta or {}
+    if restriction_status == "UNKNOWN" or (avg_traded_value_cr <= 0 and rmeta.get("liquidity_missing")):
+        g3_status = "UNKNOWN"
+    else:
+        g3_status = "PASS" if g3_ok else "FAIL"
+    g3_err = rmeta.get("error") or ("Liquidity bars unavailable" if rmeta.get("liquidity_missing") else None)
+    g3_reason = g3_detail
+    if g3_status == "UNKNOWN" and g3_err and g3_err not in g3_reason:
+        g3_reason = f"{g3_reason} ({g3_err})"
+
+    ev = _finalize_eval(GateEvaluation(
+        gate_id="G3",
+        gate_name=rule_res.name,
+        status=g3_status,
+        observed={
+            "restriction_status": restriction_status,
+            "is_restricted": bool(is_restricted),
+            "series": rmeta.get("series", "EQ"),
+            "avg_traded_value_cr": round(avg_traded_value_cr, 4),
+            "source": rmeta.get("source", "nse_surveillance_api"),
+            "error": g3_err,
+        },
+        threshold={
+            "allowed_restriction_status": "CLEAR",
+            "min_avg_traded_value_cr": eff.min_avg_traded_value_cr,
+        },
+        inputs={"symbol": symbol, "series": rmeta.get("series", "EQ")},
+        reason=g3_reason,
+    ))
+    return rule_res, ev
+
+
+def evaluate_g6_net_rr(
+    *,
+    eff: EffectiveRules,
+    levels: LevelsResult,
+) -> tuple[GateRuleResult, GateEvaluation]:
+    """Pure deterministic check for G6: Net R:R to Target 1 >= min_rr."""
+    g6_ok = levels.net_rr >= eff.min_rr
+    g6_detail = f"Net R:R {levels.net_rr:.2f} {'>=' if g6_ok else '<'} {eff.min_rr:.2f}"
+    rule_res = GateRuleResult(id="G6", name="Net R:R >= min", passed=g6_ok, detail=g6_detail)
+
+    lv_det = levels.details or {}
+    stop_dist = float(lv_det.get("stop_distance", round(max(0.0, levels.entry_high - levels.stop_loss), 4)))
+    cost_entry = float(lv_det.get("cost_entry_component", round(levels.entry_high * (eff.round_trip_cost_bps / 10_000), 4)))
+    cost_exit = float(lv_det.get("cost_exit_slippage_component", round(levels.target1 * (3.0 / 10_000), 4)))
+    cost_ps = float(lv_det.get("cost_per_share", round(cost_entry + cost_exit, 4)))
+    gross_rew = float(lv_det.get("gross_reward", round(max(0.0, levels.target1 - levels.entry_high), 4)))
+    net_rew = float(lv_det.get("net_reward", round(max(0.0, gross_rew - cost_ps), 4)))
+    net_rsk = float(lv_det.get("net_risk", round(stop_dist + cost_ps, 4)))
+    target_method = str(lv_det.get("target_method", "unknown"))
+    resistances_considered = list(lv_det.get("resistances_considered", []))
+
+    levels_missing = levels.entry_high <= 0
+    g6_status = "UNKNOWN" if levels_missing else ("PASS" if g6_ok else "FAIL")
+    g6_cmp = ">=" if g6_ok else "<"
+    g6_reason = (
+        "Price bars unavailable to compute levels"
+        if levels_missing
+        else f"Net R:R {levels.net_rr:.2f} {g6_cmp} {eff.min_rr:.2f} (method={target_method})"
+    )
+
+    ev = _finalize_eval(GateEvaluation(
+        gate_id="G6",
+        gate_name=rule_res.name,
+        status=g6_status,
+        observed={
+            "entry_low": levels.entry_low,
+            "entry_high": levels.entry_high,
+            "stop_loss": levels.stop_loss,
+            "stop_distance": stop_dist,
+            "stop_pct": levels.stop_distance_pct,
+            "target1": levels.target1,
+            "target2": levels.target2,
+            "target_method": target_method,
+            "resistances_considered": resistances_considered,
+            "gross_rr": levels.gross_rr,
+            "gross_reward": gross_rew,
+            "cost_per_share": cost_ps,
+            "cost_components": {
+                "entry_round_trip_cost": cost_entry,
+                "exit_slippage_cost": cost_exit,
+            },
+            "net_reward": net_rew,
+            "net_risk": net_rsk,
+            "net_rr": levels.net_rr,
+        },
+        threshold={"min_rr": eff.min_rr},
+        inputs={
+            "round_trip_cost_bps": eff.round_trip_cost_bps,
+            "exit_slippage_bps": 3.0,
+            "atr_14": lv_det.get("atr_14"),
+            "nearest_support": lv_det.get("nearest_support"),
+        },
+        reason=g6_reason,
+    ))
+    return rule_res, ev
+
+
+def evaluate_g7_stop_distance(
+    *,
+    eff: EffectiveRules,
+    levels: LevelsResult,
+) -> tuple[GateRuleResult, GateEvaluation]:
+    """Pure deterministic check for G7: Stop distance sensible for horizon."""
+    max_stop_pct = eff.max_stop_pct * 100.0
+    g7_ok = 0 < levels.stop_distance_pct <= max_stop_pct
+    if levels.stop_distance_pct <= 0:
+        g7_detail = f"Stop {levels.stop_distance_pct:.1f}% invalid (must be > 0% and <= {max_stop_pct:.0f}%, {eff.horizon})"
+    else:
+        g7_detail = f"Stop {levels.stop_distance_pct:.1f}% {'<=' if g7_ok else '>'} {max_stop_pct:.0f}% ({eff.horizon})"
+    rule_res = GateRuleResult(id="G7", name="Horizon stop distance", passed=g7_ok, detail=g7_detail)
+
+    levels_missing = levels.entry_high <= 0
+    g7_status = "UNKNOWN" if (levels_missing or levels.stop_distance_pct <= 0) else ("PASS" if g7_ok else "FAIL")
+    g7_reason = (
+        "Price bars unavailable to compute stop distance"
+        if levels_missing
+        else f"{g7_detail} [{eff.stop_method}]"
+    )
+    ev = _finalize_eval(GateEvaluation(
+        gate_id="G7",
+        gate_name=rule_res.name,
+        status=g7_status,
+        observed={"stop_distance_pct": levels.stop_distance_pct, "horizon": eff.horizon},
+        threshold={"min_stop_pct_exclusive": 0.0, "max_stop_pct": round(max_stop_pct, 2)},
+        inputs={
+            "entry_high": levels.entry_high,
+            "stop_loss": levels.stop_loss,
+            "stop_method": eff.stop_method,
+        },
+        reason=g7_reason,
+    ))
+    return rule_res, ev
+
+
+def evaluate_g10_event_window(
+    *,
+    eff: EffectiveRules,
+    event_check: EventCheckResult | None,
+) -> tuple[GateRuleResult, GateEvaluation]:
+    """Pure deterministic check for G10: Corporate event window."""
+    if event_check is None:
+        g10_ok = eff.event_unknown_policy != "block"
+        g10_detail = "Event calendar not checked (fail closed)" if not g10_ok else "Event calendar skipped"
+    elif not event_check.calendar_readable:
+        g10_ok = eff.event_unknown_policy != "block"
+        g10_detail = f"Calendar unreadable ({event_check.event_detail})"
+    elif event_check.has_upcoming_event:
+        g10_ok = False
+        g10_detail = f"Blocked by upcoming event: {event_check.event_detail}"
+    else:
+        g10_ok = True
+        g10_detail = "No results/ex-date/board meeting in window"
+    rule_res = GateRuleResult(id="G10", name="Event window", passed=g10_ok, detail=g10_detail)
+
+    is_unknown_cal = (event_check is None) or (not event_check.calendar_readable)
+    g10_status = "UNKNOWN" if is_unknown_cal else ("PASS" if g10_ok else "FAIL")
+    ev = _finalize_eval(GateEvaluation(
+        gate_id="G10",
+        gate_name=rule_res.name,
+        status=g10_status,
+        observed={
+            "calendar_readable": bool(event_check.calendar_readable) if event_check else False,
+            "has_upcoming_event": bool(event_check.has_upcoming_event) if event_check else False,
+            "events_found": list(getattr(event_check, "events_found", [])) if event_check else [],
+            "event_detail": event_check.event_detail if event_check else "not_checked",
+            "source": getattr(event_check, "source", "") if event_check else "",
+            "error": getattr(event_check, "error", "") if event_check else "event_check is None",
+        },
+        threshold={
+            "event_window_days": eff.event_window_days,
+            "event_unknown_policy": eff.event_unknown_policy,
+        },
+        inputs={
+            "policy_applied": eff.event_unknown_policy if is_unknown_cal else "standard_window_check",
+        },
+        reason=g10_detail,
+    ))
+    return rule_res, ev
+
+
+def evaluate_g11_fresh_not_locked(
+    *,
+    run_date: str,
+    data_is_fresh: bool = True,
+    is_circuit_locked: bool = False,
+    latest_bar_date: str = "",
+) -> tuple[GateRuleResult, GateEvaluation]:
+    """Pure deterministic check for G11: Data fresh & not circuit-locked."""
+    g11_ok = data_is_fresh and (not is_circuit_locked)
+    g11_detail = "Fresh EOD bar, not circuit-locked" if g11_ok else "Stale data or circuit-locked"
+    rule_res = GateRuleResult(id="G11", name="Fresh data & no circuit lock", passed=g11_ok, detail=g11_detail)
+
+    ev = _finalize_eval(GateEvaluation(
+        gate_id="G11",
+        gate_name=rule_res.name,
+        status="PASS" if g11_ok else "FAIL",
+        observed={
+            "data_is_fresh": data_is_fresh,
+            "is_circuit_locked": is_circuit_locked,
+            "latest_bar_date": latest_bar_date,
+        },
+        threshold={"require_fresh_data": True, "require_not_circuit_locked": True},
+        inputs={"run_date": run_date},
+        reason=g11_detail,
+    ))
+    return rule_res, ev
+
+
+def evaluate_deterministic_gates(
+    *,
+    symbol: str,
+    run_date: str,
+    rules: EffectiveRules | None = None,
+    levels: LevelsResult,
+    avg_traded_value_cr: float = 0.0,
+    is_restricted: bool = False,
+    restriction_status: str = "CLEAR",
+    restriction_meta: dict[str, Any] | None = None,
+    event_check: EventCheckResult | None = None,
+    data_is_fresh: bool = True,
+    is_circuit_locked: bool = False,
+    latest_bar_date: str = "",
+    include_external: bool = True,
+) -> GateResult:
+    """
+    Evaluate deterministic (non-LLM, non-portfolio-state) gates: G3, G6, G7, G10, G11.
+
+    When `include_external=False` (e.g. historical replay where ASM/events are not
+    point-in-time), G3 still enforces the liquidity threshold with `restriction_status="CLEAR"`
+    and G10 is omitted from pass/fail enforcement.
+    """
+    eff = rules or get_effective_rules()
+    rule_results: list[GateRuleResult] = []
+    evaluations: list[GateEvaluation] = []
+
+    g6_r, g6_e = evaluate_g6_net_rr(eff=eff, levels=levels)
+    g7_r, g7_e = evaluate_g7_stop_distance(eff=eff, levels=levels)
+    g3_r, g3_e = evaluate_g3_clean_liquid(
+        symbol=symbol,
+        eff=eff,
+        is_restricted=is_restricted if include_external else False,
+        restriction_status=restriction_status if include_external else "CLEAR",
+        avg_traded_value_cr=avg_traded_value_cr,
+        restriction_meta=restriction_meta if include_external else {"source": "skipped_replay"},
+    )
+    g11_r, g11_e = evaluate_g11_fresh_not_locked(
+        run_date=run_date,
+        data_is_fresh=data_is_fresh,
+        is_circuit_locked=is_circuit_locked,
+        latest_bar_date=latest_bar_date,
+    )
+
+    for rr, ev in ((g3_r, g3_e), (g6_r, g6_e), (g7_r, g7_e)):
+        rule_results.append(rr)
+        evaluations.append(ev)
+    if include_external:
+        g10_r, g10_e = evaluate_g10_event_window(eff=eff, event_check=event_check)
+        rule_results.append(g10_r)
+        evaluations.append(g10_e)
+    rule_results.append(g11_r)
+    evaluations.append(g11_e)
+
+    failing = [r.id for r in rule_results if not r.passed]
+    return GateResult(
+        symbol=symbol,
+        date=run_date,
+        outcome="QUEUED" if not failing else "SKIPPED",
+        rules=rule_results,
+        failing_rules=failing,
+        evaluations=evaluations,
+        levels={
+            "entry_low": levels.entry_low,
+            "entry_high": levels.entry_high,
+            "stop_loss": levels.stop_loss,
+            "target1": levels.target1,
+            "target2": levels.target2,
+            "qty": levels.qty,
+            "net_rr": levels.net_rr,
+            "gross_rr": levels.gross_rr,
+            "stop_distance_pct": levels.stop_distance_pct,
+            "target_method": str((levels.details or {}).get("target_method", "unknown")),
+        },
+    )
+
+
 def evaluate_autopilot_gate(
     *,
     symbol: str,
@@ -244,17 +561,15 @@ def evaluate_autopilot_gate(
     ))
 
     # G3: Not ASM/GSM/T2T (UNKNOWN fails closed) and liquidity >= min_avg_traded_value_cr
-    eff_restricted = is_restricted or (restriction_status in ("RESTRICTED", "UNKNOWN"))
-    g3_ok = (not eff_restricted) and (avg_traded_value_cr >= eff.min_avg_traded_value_cr)
-    if is_restricted or restriction_status == "RESTRICTED":
-        g3_detail = "Stock on ASM/GSM/T2T list"
-    elif restriction_status == "UNKNOWN":
-        g3_detail = "ASM/GSM list unreachable (fail closed)"
-    elif avg_traded_value_cr < eff.min_avg_traded_value_cr:
-        g3_detail = f"20D avg traded value ₹{avg_traded_value_cr:.1f} Cr < ₹{eff.min_avg_traded_value_cr:.1f} Cr"
-    else:
-        g3_detail = f"Clean & liquid (₹{avg_traded_value_cr:.1f} Cr/day)"
-    results.append(GateRuleResult(id="G3", name="Clean & liquid", passed=g3_ok, detail=g3_detail))
+    g3_rule, g3_eval = evaluate_g3_clean_liquid(
+        symbol=symbol,
+        eff=eff,
+        is_restricted=is_restricted,
+        restriction_status=restriction_status,
+        avg_traded_value_cr=avg_traded_value_cr,
+        restriction_meta=restriction_meta,
+    )
+    results.append(g3_rule)
 
     # G4: Position size & cost <= 1% of trade value
     max_allowed_val = nav_inr * min(eff.autopilot_max_position_pct, eff.max_position_pct)
@@ -284,27 +599,13 @@ def evaluate_autopilot_gate(
     ))
 
     # G6: Net R:R to Target 1 >= min_rr
-    g6_ok = levels.net_rr >= eff.min_rr
-    results.append(GateRuleResult(
-        id="G6",
-        name="Net R:R >= min",
-        passed=g6_ok,
-        detail=f"Net R:R {levels.net_rr:.2f} {'>=' if g6_ok else '<'} {eff.min_rr:.2f}",
-    ))
+    g6_rule, g6_eval = evaluate_g6_net_rr(eff=eff, levels=levels)
+    results.append(g6_rule)
 
     # G7: Stop distance sensible for horizon
     max_stop_pct = eff.max_stop_pct * 100.0
-    g7_ok = 0 < levels.stop_distance_pct <= max_stop_pct
-    if levels.stop_distance_pct <= 0:
-        g7_detail = f"Stop {levels.stop_distance_pct:.1f}% invalid (must be > 0% and <= {max_stop_pct:.0f}%, {eff.horizon})"
-    else:
-        g7_detail = f"Stop {levels.stop_distance_pct:.1f}% {'<=' if g7_ok else '>'} {max_stop_pct:.0f}% ({eff.horizon})"
-    results.append(GateRuleResult(
-        id="G7",
-        name="Horizon stop distance",
-        passed=g7_ok,
-        detail=g7_detail,
-    ))
+    g7_rule, g7_eval = evaluate_g7_stop_distance(eff=eff, levels=levels)
+    results.append(g7_rule)
 
     # G8: Scorecard total >= min_score
     g8_ok = scorecard_total >= eff.min_score
@@ -332,28 +633,17 @@ def evaluate_autopilot_gate(
     ))
 
     # G10: Corporate event window (fail closed if unreadable and policy == block)
-    if event_check is None:
-        g10_ok = eff.event_unknown_policy != "block"
-        g10_detail = "Event calendar not checked (fail closed)" if not g10_ok else "Event calendar skipped"
-    elif not event_check.calendar_readable:
-        g10_ok = eff.event_unknown_policy != "block"
-        g10_detail = f"Calendar unreadable ({event_check.event_detail})"
-    elif event_check.has_upcoming_event:
-        g10_ok = False
-        g10_detail = f"Blocked by upcoming event: {event_check.event_detail}"
-    else:
-        g10_ok = True
-        g10_detail = "No results/ex-date/board meeting in window"
-    results.append(GateRuleResult(id="G10", name="Event window", passed=g10_ok, detail=g10_detail))
+    g10_rule, g10_eval = evaluate_g10_event_window(eff=eff, event_check=event_check)
+    results.append(g10_rule)
 
     # G11: Data fresh & not circuit-locked
-    g11_ok = data_is_fresh and (not is_circuit_locked)
-    results.append(GateRuleResult(
-        id="G11",
-        name="Fresh data & no circuit lock",
-        passed=g11_ok,
-        detail="Fresh EOD bar, not circuit-locked" if g11_ok else "Stale data or circuit-locked",
-    ))
+    g11_rule, g11_eval = evaluate_g11_fresh_not_locked(
+        run_date=run_date,
+        data_is_fresh=data_is_fresh,
+        is_circuit_locked=is_circuit_locked,
+        latest_bar_date=latest_bar_date,
+    )
+    results.append(g11_rule)
 
     # G12: Daily order limits (<= 2 entries/day, 1/sector, no 3-day re-entry after stop-out)
     g12_ok = (
@@ -433,11 +723,15 @@ def evaluate_autopilot_gate(
         max_weekly_loss_pct=max_weekly_loss_pct,
     )
 
-    for ev in evaluations:
-        val, thr_num = _extract_numeric_pair(ev)
-        ev.value = val
-        ev.threshold_num = thr_num
-        ev.cause = _classify_cause(ev)
+    det_eval_map = {
+        ev.gate_id: ev
+        for ev in (g3_eval, g6_eval, g7_eval, g10_eval, g11_eval)
+    }
+    for i, ev in enumerate(evaluations):
+        if ev.gate_id in det_eval_map:
+            evaluations[i] = det_eval_map[ev.gate_id]
+        else:
+            _finalize_eval(ev)
 
     return GateResult(
         symbol=symbol,

@@ -1464,7 +1464,10 @@ def put_run_funnel(item: dict, instance_id: str | None = None) -> None:
         pm_buy, pm_hold, pm_other, llm_fallback_count,
         gate_evaluated, gate_passed, queued,
         orders_filled, orders_expired, exits_by_reason,
-        llm_cost_usd, duration_seconds, data_flags, updated_at
+        llm_cost_usd, duration_seconds, data_flags,
+        screen_mode, universe_total, eligible_count, setup_qualified_count,
+        passed_g6_count, passed_g7_count, passed_external_count, selected_count,
+        updated_at
     ) VALUES (
         %s, %s::date, %s, %s,
         %s, %s, %s::jsonb,
@@ -1472,7 +1475,10 @@ def put_run_funnel(item: dict, instance_id: str | None = None) -> None:
         %s, %s, %s, %s,
         %s, %s, %s,
         %s, %s, %s::jsonb,
-        %s, %s, %s::jsonb, NOW()
+        %s, %s, %s::jsonb,
+        %s, %s, %s, %s,
+        %s, %s, %s, %s,
+        NOW()
     )
     ON CONFLICT (instance_id, run_date) DO UPDATE SET
         universe_symbols_with_bars = EXCLUDED.universe_symbols_with_bars,
@@ -1496,6 +1502,14 @@ def put_run_funnel(item: dict, instance_id: str | None = None) -> None:
         llm_cost_usd = EXCLUDED.llm_cost_usd,
         duration_seconds = EXCLUDED.duration_seconds,
         data_flags = EXCLUDED.data_flags,
+        screen_mode = EXCLUDED.screen_mode,
+        universe_total = EXCLUDED.universe_total,
+        eligible_count = EXCLUDED.eligible_count,
+        setup_qualified_count = EXCLUDED.setup_qualified_count,
+        passed_g6_count = EXCLUDED.passed_g6_count,
+        passed_g7_count = EXCLUDED.passed_g7_count,
+        passed_external_count = EXCLUDED.passed_external_count,
+        selected_count = EXCLUDED.selected_count,
         updated_at = NOW();
     """
     with _get_connection() as conn:
@@ -1526,6 +1540,14 @@ def put_run_funnel(item: dict, instance_id: str | None = None) -> None:
                     item.get("llm_cost_usd"),
                     item.get("duration_seconds"),
                     json.dumps(_serialize_for_json(item.get("data_flags", {}))),
+                    item.get("screen_mode"),
+                    item.get("universe_total"),
+                    item.get("eligible_count"),
+                    item.get("setup_qualified_count"),
+                    item.get("passed_g6_count"),
+                    item.get("passed_g7_count"),
+                    item.get("passed_external_count"),
+                    item.get("selected_count"),
                 ),
             )
         conn.commit()
@@ -1787,3 +1809,257 @@ def get_previous_weekly_report(before_week_start: str, instance_id: str | None =
             )
             row = cur.fetchone()
             return _serialize_for_json(row) if row else None
+
+
+# ─── Deterministic Screen: eod_bars, corporate_action_events, screen_results (008) ──
+
+def upsert_eod_bars(rows: list[dict], *, chunk_size: int = 500) -> int:
+    """Upsert full EQ-series Bhavcopy bars into `eod_bars` keyed by (symbol, date)."""
+    if get_settings().dry_run or not rows:
+        return 0
+    row_ph = "(%s, %s::date, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
+    sql_prefix = """
+    INSERT INTO eod_bars (
+        symbol, date, series, open, high, low, close, prev_close,
+        volume, traded_value, delivery_pct, isin
+    ) VALUES
+    """
+    sql_suffix = """
+    ON CONFLICT (symbol, date) DO UPDATE SET
+        series = EXCLUDED.series,
+        open = EXCLUDED.open,
+        high = EXCLUDED.high,
+        low = EXCLUDED.low,
+        close = EXCLUDED.close,
+        prev_close = EXCLUDED.prev_close,
+        volume = EXCLUDED.volume,
+        traded_value = EXCLUDED.traded_value,
+        delivery_pct = EXCLUDED.delivery_pct,
+        isin = COALESCE(NULLIF(EXCLUDED.isin, ''), eod_bars.isin);
+    """
+    params = [
+        (
+            str(r["symbol"]).upper(),
+            str(r["date"])[:10],
+            str(r.get("series", "EQ")).upper(),
+            float(r["open"]),
+            float(r["high"]),
+            float(r["low"]),
+            float(r["close"]),
+            float(r["prev_close"]) if r.get("prev_close") is not None else None,
+            int(r.get("volume", 0) or 0),
+            float(r.get("traded_value", 0.0) or 0.0),
+            float(r["delivery_pct"]) if r.get("delivery_pct") is not None else None,
+            str(r.get("isin") or "").upper() or None,
+        )
+        for r in rows
+    ]
+    with _get_connection() as conn:
+        with conn.cursor() as cur:
+            for start in range(0, len(params), chunk_size):
+                chunk = params[start : start + chunk_size]
+                placeholders = ", ".join([row_ph] * len(chunk))
+                flat = [val for tup in chunk for val in tup]
+                cur.execute(f"{sql_prefix} {placeholders} {sql_suffix}", flat, prepare=False)
+        conn.commit()
+    return len(params)
+
+
+def get_eod_distinct_dates(up_to_date: str | None = None, limit: int = 600) -> list[str]:
+    """Return chronological distinct trading dates stored in `eod_bars`."""
+    if up_to_date:
+        sql = """
+        SELECT DISTINCT date::text AS td
+        FROM eod_bars
+        WHERE date <= %s::date
+        ORDER BY td DESC
+        LIMIT %s;
+        """
+        args: tuple = (up_to_date, limit)
+    else:
+        sql = """
+        SELECT DISTINCT date::text AS td
+        FROM eod_bars
+        ORDER BY td DESC
+        LIMIT %s;
+        """
+        args = (limit,)
+    with _get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(sql, args)
+            dates = [str(r["td"])[:10] for r in cur.fetchall()]
+    dates.reverse()
+    return dates
+
+
+def get_eod_prev_closes(before_date: str) -> dict[str, float]:
+    """Return the most recent stored close strictly before `before_date` for each symbol."""
+    sql = """
+    SELECT DISTINCT ON (symbol) symbol, close
+    FROM eod_bars
+    WHERE date < %s::date
+    ORDER BY symbol, date DESC;
+    """
+    with _get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(sql, (before_date,))
+            return {str(r["symbol"]).upper(): float(r["close"]) for r in cur.fetchall()}
+
+
+def get_eod_bars_range(start_date: str, end_date: str) -> list[dict]:
+    """Load all rows from `eod_bars` with `start_date <= date <= end_date` ordered by symbol, date."""
+    sql = """
+    SELECT symbol, date::text AS date, series, open, high, low, close, prev_close,
+           volume, traded_value, delivery_pct, isin
+    FROM eod_bars
+    WHERE date >= %s::date AND date <= %s::date
+    ORDER BY symbol ASC, date ASC;
+    """
+    with _get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(sql, (start_date, end_date))
+            return [_serialize_for_json(r) for r in cur.fetchall()]
+
+
+def get_eod_table_size_bytes() -> int:
+    """Return total Postgres relation size (table + indexes) of `eod_bars` in bytes."""
+    with _get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT pg_total_relation_size('eod_bars') AS sz;")
+            row = cur.fetchone()
+            return int(row["sz"]) if row and row.get("sz") is not None else 0
+
+
+def insert_corporate_action_events(events: list[dict]) -> int:
+    """Insert/upsert detected corporate action events keyed by (symbol, date)."""
+    if get_settings().dry_run or not events:
+        return 0
+    sql = """
+    INSERT INTO corporate_action_events (
+        symbol, date, factor, stored_prev_close, bhavcopy_prev_close
+    ) VALUES (%s, %s::date, %s, %s, %s)
+    ON CONFLICT (symbol, date) DO UPDATE SET
+        factor = EXCLUDED.factor,
+        stored_prev_close = EXCLUDED.stored_prev_close,
+        bhavcopy_prev_close = EXCLUDED.bhavcopy_prev_close;
+    """
+    with _get_connection() as conn:
+        with conn.cursor() as cur:
+            for ev in events:
+                cur.execute(
+                    sql,
+                    (
+                        str(ev["symbol"]).upper(),
+                        str(ev["date"])[:10],
+                        float(ev["factor"]),
+                        ev.get("stored_prev_close"),
+                        ev.get("bhavcopy_prev_close"),
+                    ),
+                )
+        conn.commit()
+    return len(events)
+
+
+def back_adjust_eod_bars(symbol: str, before_date: str, factor: float) -> int:
+    """Back-adjust stored prices by `factor` and volume by `1/factor` for rows strictly before `before_date`."""
+    if get_settings().dry_run or factor <= 0:
+        return 0
+    sql = """
+    UPDATE eod_bars
+    SET open = ROUND((open * %s)::numeric, 4),
+        high = ROUND((high * %s)::numeric, 4),
+        low = ROUND((low * %s)::numeric, 4),
+        close = ROUND((close * %s)::numeric, 4),
+        prev_close = CASE WHEN prev_close IS NOT NULL THEN ROUND((prev_close * %s)::numeric, 4) ELSE NULL END,
+        volume = GREATEST(0, ROUND((volume / %s)::numeric))::bigint
+    WHERE symbol = %s AND date < %s::date;
+    """
+    with _get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                sql,
+                (factor, factor, factor, factor, factor, factor, symbol.upper(), before_date),
+            )
+            updated = cur.rowcount or 0
+        conn.commit()
+    return updated
+
+
+def get_corporate_action_cooldown_symbols(up_to_date: str, cooldown_sessions: int = 5) -> set[str]:
+    """Return symbols that had a corporate action event in the last `cooldown_sessions` trading dates <= `up_to_date`."""
+    recent_dates = get_eod_distinct_dates(up_to_date=up_to_date, limit=cooldown_sessions)
+    if not recent_dates:
+        return set()
+    sql = """
+    SELECT DISTINCT symbol
+    FROM corporate_action_events
+    WHERE date = ANY(%s::date[]);
+    """
+    with _get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(sql, (recent_dates,))
+            return {str(r["symbol"]).upper() for r in cur.fetchall()}
+
+
+def upsert_screen_results(rows: list[dict], instance_id: str | None = None, *, chunk_size: int = 250) -> int:
+    """Upsert deterministic screen results keyed by (instance_id, date, symbol)."""
+    if get_settings().dry_run or not rows:
+        return 0
+    inst = _inst(instance_id)
+    row_ph = "(%s, %s::date, %s, %s, %s::jsonb, %s::jsonb, %s::jsonb, %s::jsonb, %s, %s, %s, NOW())"
+    sql_prefix = """
+    INSERT INTO screen_results (
+        instance_id, date, symbol, stage_reached, setups, features, levels,
+        gate_results, rank, selected, reason, updated_at
+    ) VALUES
+    """
+    sql_suffix = """
+    ON CONFLICT (instance_id, date, symbol) DO UPDATE SET
+        stage_reached = EXCLUDED.stage_reached,
+        setups = EXCLUDED.setups,
+        features = EXCLUDED.features,
+        levels = EXCLUDED.levels,
+        gate_results = EXCLUDED.gate_results,
+        rank = EXCLUDED.rank,
+        selected = EXCLUDED.selected,
+        reason = EXCLUDED.reason,
+        updated_at = NOW();
+    """
+    params = [
+        (
+            inst,
+            str(r["date"])[:10],
+            str(r["symbol"]).upper(),
+            str(r.get("stage_reached", "setup")),
+            json.dumps(_serialize_for_json(r.get("setups", []))),
+            json.dumps(_serialize_for_json(r.get("features", {}))),
+            json.dumps(_serialize_for_json(r.get("levels", {}))),
+            json.dumps(_serialize_for_json(r.get("gate_results", {}))),
+            r.get("rank"),
+            bool(r.get("selected", False)),
+            str(r.get("reason", "")),
+        )
+        for r in rows
+    ]
+    with _get_connection() as conn:
+        with conn.cursor() as cur:
+            for start in range(0, len(params), chunk_size):
+                chunk = params[start : start + chunk_size]
+                placeholders = ", ".join([row_ph] * len(chunk))
+                flat = [val for tup in chunk for val in tup]
+                cur.execute(f"{sql_prefix} {placeholders} {sql_suffix}", flat, prepare=False)
+        conn.commit()
+    return len(params)
+
+
+def get_screen_results(date_str: str, instance_id: str | None = None) -> list[dict]:
+    inst = _inst(instance_id)
+    sql = """
+    SELECT * FROM screen_results
+    WHERE instance_id = %s AND date = %s::date
+    ORDER BY selected DESC, rank ASC NULLS LAST, symbol ASC;
+    """
+    with _get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(sql, (inst, date_str))
+            return [_serialize_for_json(r) for r in cur.fetchall()]

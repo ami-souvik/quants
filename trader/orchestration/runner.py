@@ -563,6 +563,90 @@ def _run_catchup_if_needed(today_str: str, settings, runtime) -> None:
         _persist_open_positions(pre.ledger, missed_date)
 
 
+def _execute_deterministic_screen(
+    *,
+    trade_date_str: str,
+    trade_date: date,
+    rules,
+    ledger: PaperTradingLedger,
+    runtime,
+    settings,
+    db,
+):
+    """
+    Sync full-EQ `eod_bars` (daily + up to 5 missed sessions), load history up to
+    `trade_date_str`, and run Steps 3-5 deterministic screening.
+    """
+    from datetime import timedelta
+    import pandas as pd
+    from trader.config.screen import ScreenConfig
+    from trader.data.eod_store import sync_eod_daily
+    from trader.discovery.screen import fetch_nse_equity_master, run_deterministic_screen
+
+    cfg = ScreenConfig()
+    if not getattr(settings, "is_mock", False):
+        try:
+            sync_eod_daily(
+                trade_date_str,
+                db=db,
+                config=cfg,
+                is_holiday_fn=runtime.is_holiday,
+            )
+        except Exception as exc:
+            logger.warning("[screen] Daily eod_bars sync failed (continuing with stored bars): %s", exc)
+
+    # Load ~260 calendar days (~180 trading sessions) up to trade_date_str
+    start_str = (trade_date - timedelta(days=260)).isoformat()
+    raw_rows = db.get_eod_bars_range(start_str, trade_date_str)
+    bars_df = pd.DataFrame(raw_rows) if raw_rows else pd.DataFrame()
+
+    cooldown_syms = set()
+    try:
+        cooldown_syms = db.get_corporate_action_cooldown_symbols(
+            trade_date_str, cooldown_sessions=cfg.corporate_action_cooldown_sessions
+        )
+    except Exception as exc:
+        logger.warning("[screen] Corporate action cooldown lookup failed: %s", exc)
+
+    equity_master = None
+    if not getattr(settings, "is_mock", False):
+        equity_master = fetch_nse_equity_master()
+
+    nifty_df = None
+    try:
+        nifty_df = runtime.fetch_nifty_df(trade_date_str, days=120)
+    except Exception as exc:
+        logger.warning("[screen] Nifty 50 120d fetch failed for RS (using neutral RS): %s", exc)
+
+    snap = ledger.portfolio_snapshot()
+    screen_res = run_deterministic_screen(
+        bars_df=bars_df,
+        trade_date=trade_date_str,
+        rules=rules,
+        nav_inr=float(snap.get("nav_inr", rules.capital_inr)),
+        config=cfg,
+        nifty_df=nifty_df,
+        cooldown_symbols=cooldown_syms,
+        equity_master=equity_master,
+        run_external_gates=True,
+        event_check_fn=lambda s: runtime.check_events(s, trade_date_str, rules.event_window_days),
+        restriction_status_fn=lambda s: runtime.check_restriction(s, trade_date_str, include_series=True),
+        restriction_meta_fn=(
+            (lambda s: runtime.get_restriction_diagnostic(s, trade_date_str, include_series=True))
+            if hasattr(runtime, "get_restriction_diagnostic")
+            else None
+        ),
+    )
+
+    if screen_res.screen_rows and hasattr(db, "upsert_screen_results"):
+        try:
+            db.upsert_screen_results(screen_res.screen_rows)
+        except Exception as exc:
+            logger.warning("[screen] Failed to persist screen_results (non-fatal): %s", exc)
+
+    return screen_res
+
+
 def run_daily(trade_date_str: str | None = None) -> DailyRunState:
     """
     Thin orchestrator for the 6-step post-close autopilot pipeline (Steps 0-6).
@@ -715,6 +799,60 @@ def run_daily(trade_date_str: str | None = None) -> DailyRunState:
     )
     all_alerts.extend(mark_pre.alerts)
 
+    # ── Optional Deterministic Full-EQ Screen (legacy | shadow | deterministic) ─
+    screen_mode = getattr(settings, "screen_mode", "legacy")
+    screen_res = None
+    override_candidates = None
+    override_scanned_count = None
+    if screen_mode in ("shadow", "deterministic"):
+        try:
+            screen_res = _execute_deterministic_screen(
+                trade_date_str=trade_date_str,
+                trade_date=trade_date,
+                rules=rules,
+                ledger=ledger,
+                runtime=runtime,
+                settings=settings,
+                db=postgres,
+            )
+            if screen_mode == "shadow":
+                logger.info(
+                    "[screen][shadow] Would select %d candidate(s): %s (keeping legacy candidates)",
+                    len(screen_res.selected),
+                    [c.symbol for c in screen_res.selected],
+                )
+            elif not screen_res.healthy:
+                logger.warning(
+                    "[screen][deterministic] Universe unhealthy (%s) — halting selection, exits managed.",
+                    screen_res.unhealthy_reason,
+                )
+                send(
+                    AlertEvent(
+                        kind="UNIVERSE_DEGRADED",
+                        severity="URGENT",
+                        run_date=trade_date_str,
+                        payload={
+                            "reason": screen_res.unhealthy_reason,
+                            "eligible_count": screen_res.funnel_counts.get("eligible_count", 0),
+                            "median_count": screen_res.universe_result.median_eligible_20d or 0,
+                        },
+                    ),
+                    is_holiday_fn=effective_is_holiday,
+                )
+                override_candidates = []
+                override_scanned_count = int(screen_res.funnel_counts.get("universe_total", 0))
+            else:
+                override_candidates = screen_res.selected
+                override_scanned_count = int(screen_res.funnel_counts.get("universe_total", 0))
+        except Exception as exc:
+            logger.warning(
+                "[screen][%s] Screen failed (falling back to legacy candidates): %s",
+                screen_mode, exc,
+            )
+            screen_res = None
+            override_candidates = None
+            override_scanned_count = None
+
     # ── Step 4: Discover & Research (the only LLM step) ─────────────────────
     research_res = run_research_step(
         trade_date=trade_date_str,
@@ -732,6 +870,8 @@ def run_daily(trade_date_str: str | None = None) -> DailyRunState:
         fetch_corp_actions_fn=runtime.fetch_corporate_actions,
         restriction_status_fn=lambda s: runtime.check_restriction(s, trade_date_str, include_series=True),
         fetch_scan_bars_fn=(lambda: runtime.fetch_scan_bars(trade_date_str)) if hasattr(runtime, "fetch_scan_bars") else None,
+        override_candidates=override_candidates,
+        override_scanned_count=override_scanned_count,
     )
 
     for sym, st in research_res.ticker_states.items():
@@ -833,9 +973,15 @@ def run_daily(trade_date_str: str | None = None) -> DailyRunState:
         bhav_src = "udiff"
     else:
         bhav_src = "primary"
+    sc_f = screen_res.funnel_counts if screen_res is not None else {}
+    effective_univ_cov = (
+        int(sc_f["universe_total"])
+        if screen_res is not None and sc_f.get("universe_total")
+        else int(univ_cov)
+    )
     run_funnel_row = {
         "run_date": trade_date_str,
-        "universe_symbols_with_bars": int(univ_cov),
+        "universe_symbols_with_bars": effective_univ_cov,
         "bars_coverage_pct": bars_cov_pct,
         "bhavcopy_source": bhav_src,
         "scan_candidates": len(research_res.candidates),
@@ -856,12 +1002,22 @@ def run_daily(trade_date_str: str | None = None) -> DailyRunState:
         "llm_cost_usd": round(research_res.total_cost_usd, 6),
         "duration_seconds": dur_s,
         "top_blocker": top_blocker,
+        "screen_mode": screen_mode,
+        "universe_total": sc_f.get("universe_total"),
+        "eligible_count": sc_f.get("eligible_count"),
+        "setup_qualified_count": sc_f.get("setup_qualified_count"),
+        "passed_g6_count": sc_f.get("passed_g6_count"),
+        "passed_g7_count": sc_f.get("passed_g7_count"),
+        "passed_external_count": sc_f.get("passed_external_count"),
+        "selected_count": sc_f.get("selected_count"),
         "data_flags": {
             "stale_data": any("stale" in e.lower() for e in run_errors),
             "used_yfinance_fallback": bool(sync_res.used_yfinance_fallback) if sync_res is not None else False,
             "asm_unknown_count": int(decide_res.funnel.get("asm_unknown_count", 0)),
             "event_unknown_count": int(decide_res.funnel.get("event_unknown_count", 0)),
             "run_errors_count": len(run_errors),
+            "screen_mode": screen_mode,
+            "universe_healthy": bool(screen_res.healthy) if screen_res is not None else True,
         },
     }
 

@@ -30,8 +30,11 @@ Every table is scoped by `instance_id` (default `'main'`).
 | `bhavcopy_ingest_log` | `upsert_bhavcopy_bars` | Coverage & SHA-256 audit | `trade_date` | `005_bhavcopy_bars.sql` |
 | `gate_evaluations` | Step 5 (`decide.py`) | Audit queries, `v_gate_failures_7d`, `v_g6_detail` | `(instance_id, date, symbol, gate_id)` | `006_gate_evaluations_and_run_context.sql` |
 | `run_context` | Step 6 / Runner | Audit queries, funnel & effective rules snapshot | `(instance_id, date)` | `006_gate_evaluations_and_run_context.sql` |
-| `run_funnel` | Step 6 (`publish.py`) | Weekly review funnel & health modules | `(instance_id, run_date)` | `007_weekly_review_diagnostics.sql` |
+| `run_funnel` | Step 6 (`publish.py`) | Weekly review funnel & health modules | `(instance_id, run_date)` | `007_weekly_review_diagnostics.sql`, `008_deterministic_screen.sql` |
 | `weekly_reports` | `weekly_review.py` | Dashboard `/review`, Slack digest, config diff | `(instance_id, week_start)` | `007_weekly_review_diagnostics.sql` |
+| `eod_bars` | `backfill_bhavcopy.py`, daily sync | Deterministic screen & replay | `(symbol, date)` | `008_deterministic_screen.sql` |
+| `corporate_action_events` | `eod_store.py` | Eligible universe cooldown | `(symbol, date)` | `008_deterministic_screen.sql` |
+| `screen_results` | Step 4/5 (`shadow` / `deterministic`) | Screening diagnostics & audit | `(instance_id, date, symbol)` | `008_deterministic_screen.sql` |
 
 ## Migrations
 
@@ -42,6 +45,7 @@ Every table is scoped by `instance_id` (default `'main'`).
 5. `supabase/migrations/005_bhavcopy_bars.sql` — Shared `bhavcopy_bars` OHLCV + delivery store and `bhavcopy_ingest_log` audit table.
 6. `supabase/migrations/006_gate_evaluations_and_run_context.sql` — Per-gate `gate_evaluations` table, `run_context` snapshot table, and read-only views `v_gate_failures_7d` & `v_g6_detail`.
 7. `supabase/migrations/007_weekly_review_diagnostics.sql` — `run_funnel`, `weekly_reports`, additive structured values/levels/cause on `gate_results` & `gate_evaluations`, and idempotency hash columns on `lessons` & `rule_proposals`.
+8. `supabase/migrations/008_deterministic_screen.sql` — `eod_bars`, `corporate_action_events`, `screen_results`, and nullable screen funnel columns on `run_funnel`.
 
 ## Where in code
 - [schema.sql](file:///Users/macbookair/Documents/projects/quants/supabase/schema.sql)

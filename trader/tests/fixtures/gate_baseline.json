@@ -1,0 +1,1785 @@
+{
+  "all_pass": {
+    "date": "2026-06-02",
+    "failing_rules": [],
+    "levels": {
+      "avg_traded_value_cr": 25.0,
+      "entry_high": 1000.0,
+      "entry_low": 990.0,
+      "gross_rr": 2.4,
+      "horizon_days": 15,
+      "net_rr": 2.25,
+      "position_value_inr": 50000.0,
+      "qty": 50,
+      "score": 4.1,
+      "sector": "IT",
+      "stop_distance_pct": 5.0,
+      "stop_loss": 950.0,
+      "target1": 1120.0,
+      "target2": 1180.0
+    },
+    "outcome": "QUEUED",
+    "rule_causes": {},
+    "rules": [
+      {
+        "detail": "Autopilot ON in paper mode",
+        "id": "G1",
+        "name": "Autopilot & paper mode",
+        "passed": true
+      },
+      {
+        "detail": "No buy-blocking breaker active",
+        "id": "G2",
+        "name": "Circuit breakers",
+        "passed": true
+      },
+      {
+        "detail": "Clean & liquid (\u20b925.0 Cr/day)",
+        "id": "G3",
+        "name": "Clean & liquid",
+        "passed": true
+      },
+      {
+        "detail": "50 sh (\u20b950,000, risk_rule)",
+        "id": "G4",
+        "name": "Size & cost cap",
+        "passed": true
+      },
+      {
+        "detail": "1/5 slots, cash \u20b9800,000",
+        "id": "G5",
+        "name": "Slots & cash",
+        "passed": true
+      },
+      {
+        "detail": "Net R:R 2.25 >= 2.00",
+        "id": "G6",
+        "name": "Net R:R >= min",
+        "passed": true
+      },
+      {
+        "detail": "Stop 5.0% <= 8% (swing)",
+        "id": "G7",
+        "name": "Horizon stop distance",
+        "passed": true
+      },
+      {
+        "detail": "Score 4.10/5 >= 3.50",
+        "id": "G8",
+        "name": "Scorecard threshold",
+        "passed": true
+      },
+      {
+        "detail": "PM=['BUY', 'BUY', 'BUY'], supportive=3/3, debate=BULL",
+        "id": "G9",
+        "name": "Agent agreement",
+        "passed": true
+      },
+      {
+        "detail": "No results/ex-date/board meeting in window",
+        "id": "G10",
+        "name": "Event window",
+        "passed": true
+      },
+      {
+        "detail": "Fresh EOD bar, not circuit-locked",
+        "id": "G11",
+        "name": "Fresh data & no circuit lock",
+        "passed": true
+      },
+      {
+        "detail": "Entries=0/2, sector_used=False, stopped_3d=False",
+        "id": "G12",
+        "name": "Daily & sector limits",
+        "passed": true
+      },
+      {
+        "detail": "Week return +0.50% > -3.0%",
+        "id": "G13",
+        "name": "Weekly loss brake",
+        "passed": true
+      },
+      {
+        "detail": "Cost $0.100 < $1.00",
+        "id": "G14",
+        "name": "LLM daily budget",
+        "passed": true
+      }
+    ],
+    "structured_rules": [
+      {
+        "cause": "strategy",
+        "detail": "Autopilot ON in paper mode",
+        "id": "G1",
+        "name": "Autopilot & paper mode",
+        "passed": true,
+        "status": "PASS",
+        "threshold": null,
+        "value": null
+      },
+      {
+        "cause": "strategy",
+        "detail": "No buy-blocking breaker active",
+        "id": "G2",
+        "name": "Circuit breakers",
+        "passed": true,
+        "status": "PASS",
+        "threshold": null,
+        "value": null
+      },
+      {
+        "cause": "strategy",
+        "detail": "Clean & liquid (\u20b925.0 Cr/day)",
+        "id": "G3",
+        "name": "Clean & liquid",
+        "passed": true,
+        "status": "PASS",
+        "threshold": 5.0,
+        "value": 25.0
+      },
+      {
+        "cause": "strategy",
+        "detail": "50 sh (\u20b950,000 <= cap \u20b9100,000, risk_rule, cost=0.28%)",
+        "id": "G4",
+        "name": "Size & cost cap",
+        "passed": true,
+        "status": "PASS",
+        "threshold": 100000.0,
+        "value": 50000.0
+      },
+      {
+        "cause": "strategy",
+        "detail": "1/5 slots, cash \u20b9800,000 >= outlay \u20b950,140",
+        "id": "G5",
+        "name": "Slots & cash",
+        "passed": true,
+        "status": "PASS",
+        "threshold": 5.0,
+        "value": 1.0
+      },
+      {
+        "cause": "strategy",
+        "detail": "Net R:R 2.25 >= 2.00 (method=measured_move)",
+        "id": "G6",
+        "name": "Net R:R >= min",
+        "passed": true,
+        "status": "PASS",
+        "threshold": 2.0,
+        "value": 2.25
+      },
+      {
+        "cause": "strategy",
+        "detail": "Stop 5.0% <= 8% (swing) [swing_low_or_atr]",
+        "id": "G7",
+        "name": "Horizon stop distance",
+        "passed": true,
+        "status": "PASS",
+        "threshold": 8.0,
+        "value": 5.0
+      },
+      {
+        "cause": "strategy",
+        "detail": "Score 4.10/5 >= 3.50",
+        "id": "G8",
+        "name": "Scorecard threshold",
+        "passed": true,
+        "status": "PASS",
+        "threshold": 3.5,
+        "value": 4.1
+      },
+      {
+        "cause": "strategy",
+        "detail": "PM=['BUY', 'BUY', 'BUY'], supportive=3/3, debate=BULL",
+        "id": "G9",
+        "name": "Agent agreement",
+        "passed": true,
+        "status": "PASS",
+        "threshold": 3.0,
+        "value": 3.0
+      },
+      {
+        "cause": "strategy",
+        "detail": "No results/ex-date/board meeting in window",
+        "id": "G10",
+        "name": "Event window",
+        "passed": true,
+        "status": "PASS",
+        "threshold": null,
+        "value": null
+      },
+      {
+        "cause": "strategy",
+        "detail": "Fresh EOD bar, not circuit-locked",
+        "id": "G11",
+        "name": "Fresh data & no circuit lock",
+        "passed": true,
+        "status": "PASS",
+        "threshold": null,
+        "value": null
+      },
+      {
+        "cause": "strategy",
+        "detail": "Entries=0/2, sector_used=False, stopped_3d=False",
+        "id": "G12",
+        "name": "Daily & sector limits",
+        "passed": true,
+        "status": "PASS",
+        "threshold": 2.0,
+        "value": 0.0
+      },
+      {
+        "cause": "strategy",
+        "detail": "Week return +0.50% > -3.0%",
+        "id": "G13",
+        "name": "Weekly loss brake",
+        "passed": true,
+        "status": "PASS",
+        "threshold": -3.0,
+        "value": 0.5
+      },
+      {
+        "cause": "strategy",
+        "detail": "Cost $0.100 < $1.00",
+        "id": "G14",
+        "name": "LLM daily budget",
+        "passed": true,
+        "status": "PASS",
+        "threshold": 1.0,
+        "value": 0.1
+      }
+    ],
+    "symbol": "TCS"
+  },
+  "g10_event": {
+    "date": "2026-06-02",
+    "failing_rules": [
+      "G10"
+    ],
+    "levels": {
+      "avg_traded_value_cr": 25.0,
+      "entry_high": 1000.0,
+      "entry_low": 990.0,
+      "gross_rr": 2.4,
+      "horizon_days": 15,
+      "net_rr": 2.25,
+      "position_value_inr": 50000.0,
+      "qty": 50,
+      "score": 4.1,
+      "sector": "IT",
+      "stop_distance_pct": 5.0,
+      "stop_loss": 950.0,
+      "target1": 1120.0,
+      "target2": 1180.0
+    },
+    "outcome": "SKIPPED",
+    "rule_causes": {
+      "G10": "strategy"
+    },
+    "rules": [
+      {
+        "detail": "Autopilot ON in paper mode",
+        "id": "G1",
+        "name": "Autopilot & paper mode",
+        "passed": true
+      },
+      {
+        "detail": "No buy-blocking breaker active",
+        "id": "G2",
+        "name": "Circuit breakers",
+        "passed": true
+      },
+      {
+        "detail": "Clean & liquid (\u20b925.0 Cr/day)",
+        "id": "G3",
+        "name": "Clean & liquid",
+        "passed": true
+      },
+      {
+        "detail": "50 sh (\u20b950,000, risk_rule)",
+        "id": "G4",
+        "name": "Size & cost cap",
+        "passed": true
+      },
+      {
+        "detail": "1/5 slots, cash \u20b9800,000",
+        "id": "G5",
+        "name": "Slots & cash",
+        "passed": true
+      },
+      {
+        "detail": "Net R:R 2.25 >= 2.00",
+        "id": "G6",
+        "name": "Net R:R >= min",
+        "passed": true
+      },
+      {
+        "detail": "Stop 5.0% <= 8% (swing)",
+        "id": "G7",
+        "name": "Horizon stop distance",
+        "passed": true
+      },
+      {
+        "detail": "Score 4.10/5 >= 3.50",
+        "id": "G8",
+        "name": "Scorecard threshold",
+        "passed": true
+      },
+      {
+        "detail": "PM=['BUY', 'BUY', 'BUY'], supportive=3/3, debate=BULL",
+        "id": "G9",
+        "name": "Agent agreement",
+        "passed": true
+      },
+      {
+        "detail": "Blocked by upcoming event: Results on 2026-06-03",
+        "id": "G10",
+        "name": "Event window",
+        "passed": false
+      },
+      {
+        "detail": "Fresh EOD bar, not circuit-locked",
+        "id": "G11",
+        "name": "Fresh data & no circuit lock",
+        "passed": true
+      },
+      {
+        "detail": "Entries=0/2, sector_used=False, stopped_3d=False",
+        "id": "G12",
+        "name": "Daily & sector limits",
+        "passed": true
+      },
+      {
+        "detail": "Week return +0.50% > -3.0%",
+        "id": "G13",
+        "name": "Weekly loss brake",
+        "passed": true
+      },
+      {
+        "detail": "Cost $0.100 < $1.00",
+        "id": "G14",
+        "name": "LLM daily budget",
+        "passed": true
+      }
+    ],
+    "structured_rules": [
+      {
+        "cause": "strategy",
+        "detail": "Autopilot ON in paper mode",
+        "id": "G1",
+        "name": "Autopilot & paper mode",
+        "passed": true,
+        "status": "PASS",
+        "threshold": null,
+        "value": null
+      },
+      {
+        "cause": "strategy",
+        "detail": "No buy-blocking breaker active",
+        "id": "G2",
+        "name": "Circuit breakers",
+        "passed": true,
+        "status": "PASS",
+        "threshold": null,
+        "value": null
+      },
+      {
+        "cause": "strategy",
+        "detail": "Clean & liquid (\u20b925.0 Cr/day)",
+        "id": "G3",
+        "name": "Clean & liquid",
+        "passed": true,
+        "status": "PASS",
+        "threshold": 5.0,
+        "value": 25.0
+      },
+      {
+        "cause": "strategy",
+        "detail": "50 sh (\u20b950,000 <= cap \u20b9100,000, risk_rule, cost=0.28%)",
+        "id": "G4",
+        "name": "Size & cost cap",
+        "passed": true,
+        "status": "PASS",
+        "threshold": 100000.0,
+        "value": 50000.0
+      },
+      {
+        "cause": "strategy",
+        "detail": "1/5 slots, cash \u20b9800,000 >= outlay \u20b950,140",
+        "id": "G5",
+        "name": "Slots & cash",
+        "passed": true,
+        "status": "PASS",
+        "threshold": 5.0,
+        "value": 1.0
+      },
+      {
+        "cause": "strategy",
+        "detail": "Net R:R 2.25 >= 2.00 (method=measured_move)",
+        "id": "G6",
+        "name": "Net R:R >= min",
+        "passed": true,
+        "status": "PASS",
+        "threshold": 2.0,
+        "value": 2.25
+      },
+      {
+        "cause": "strategy",
+        "detail": "Stop 5.0% <= 8% (swing) [swing_low_or_atr]",
+        "id": "G7",
+        "name": "Horizon stop distance",
+        "passed": true,
+        "status": "PASS",
+        "threshold": 8.0,
+        "value": 5.0
+      },
+      {
+        "cause": "strategy",
+        "detail": "Score 4.10/5 >= 3.50",
+        "id": "G8",
+        "name": "Scorecard threshold",
+        "passed": true,
+        "status": "PASS",
+        "threshold": 3.5,
+        "value": 4.1
+      },
+      {
+        "cause": "strategy",
+        "detail": "PM=['BUY', 'BUY', 'BUY'], supportive=3/3, debate=BULL",
+        "id": "G9",
+        "name": "Agent agreement",
+        "passed": true,
+        "status": "PASS",
+        "threshold": 3.0,
+        "value": 3.0
+      },
+      {
+        "cause": "strategy",
+        "detail": "Blocked by upcoming event: Results on 2026-06-03",
+        "id": "G10",
+        "name": "Event window",
+        "passed": false,
+        "status": "FAIL",
+        "threshold": null,
+        "value": null
+      },
+      {
+        "cause": "strategy",
+        "detail": "Fresh EOD bar, not circuit-locked",
+        "id": "G11",
+        "name": "Fresh data & no circuit lock",
+        "passed": true,
+        "status": "PASS",
+        "threshold": null,
+        "value": null
+      },
+      {
+        "cause": "strategy",
+        "detail": "Entries=0/2, sector_used=False, stopped_3d=False",
+        "id": "G12",
+        "name": "Daily & sector limits",
+        "passed": true,
+        "status": "PASS",
+        "threshold": 2.0,
+        "value": 0.0
+      },
+      {
+        "cause": "strategy",
+        "detail": "Week return +0.50% > -3.0%",
+        "id": "G13",
+        "name": "Weekly loss brake",
+        "passed": true,
+        "status": "PASS",
+        "threshold": -3.0,
+        "value": 0.5
+      },
+      {
+        "cause": "strategy",
+        "detail": "Cost $0.100 < $1.00",
+        "id": "G14",
+        "name": "LLM daily budget",
+        "passed": true,
+        "status": "PASS",
+        "threshold": 1.0,
+        "value": 0.1
+      }
+    ],
+    "symbol": "TCS"
+  },
+  "g10_unreadable": {
+    "date": "2026-06-02",
+    "failing_rules": [
+      "G10"
+    ],
+    "levels": {
+      "avg_traded_value_cr": 25.0,
+      "entry_high": 1000.0,
+      "entry_low": 990.0,
+      "gross_rr": 2.4,
+      "horizon_days": 15,
+      "net_rr": 2.25,
+      "position_value_inr": 50000.0,
+      "qty": 50,
+      "score": 4.1,
+      "sector": "IT",
+      "stop_distance_pct": 5.0,
+      "stop_loss": 950.0,
+      "target1": 1120.0,
+      "target2": 1180.0
+    },
+    "outcome": "SKIPPED",
+    "rule_causes": {
+      "G10": "data"
+    },
+    "rules": [
+      {
+        "detail": "Autopilot ON in paper mode",
+        "id": "G1",
+        "name": "Autopilot & paper mode",
+        "passed": true
+      },
+      {
+        "detail": "No buy-blocking breaker active",
+        "id": "G2",
+        "name": "Circuit breakers",
+        "passed": true
+      },
+      {
+        "detail": "Clean & liquid (\u20b925.0 Cr/day)",
+        "id": "G3",
+        "name": "Clean & liquid",
+        "passed": true
+      },
+      {
+        "detail": "50 sh (\u20b950,000, risk_rule)",
+        "id": "G4",
+        "name": "Size & cost cap",
+        "passed": true
+      },
+      {
+        "detail": "1/5 slots, cash \u20b9800,000",
+        "id": "G5",
+        "name": "Slots & cash",
+        "passed": true
+      },
+      {
+        "detail": "Net R:R 2.25 >= 2.00",
+        "id": "G6",
+        "name": "Net R:R >= min",
+        "passed": true
+      },
+      {
+        "detail": "Stop 5.0% <= 8% (swing)",
+        "id": "G7",
+        "name": "Horizon stop distance",
+        "passed": true
+      },
+      {
+        "detail": "Score 4.10/5 >= 3.50",
+        "id": "G8",
+        "name": "Scorecard threshold",
+        "passed": true
+      },
+      {
+        "detail": "PM=['BUY', 'BUY', 'BUY'], supportive=3/3, debate=BULL",
+        "id": "G9",
+        "name": "Agent agreement",
+        "passed": true
+      },
+      {
+        "detail": "Calendar unreadable (timeout)",
+        "id": "G10",
+        "name": "Event window",
+        "passed": false
+      },
+      {
+        "detail": "Fresh EOD bar, not circuit-locked",
+        "id": "G11",
+        "name": "Fresh data & no circuit lock",
+        "passed": true
+      },
+      {
+        "detail": "Entries=0/2, sector_used=False, stopped_3d=False",
+        "id": "G12",
+        "name": "Daily & sector limits",
+        "passed": true
+      },
+      {
+        "detail": "Week return +0.50% > -3.0%",
+        "id": "G13",
+        "name": "Weekly loss brake",
+        "passed": true
+      },
+      {
+        "detail": "Cost $0.100 < $1.00",
+        "id": "G14",
+        "name": "LLM daily budget",
+        "passed": true
+      }
+    ],
+    "structured_rules": [
+      {
+        "cause": "strategy",
+        "detail": "Autopilot ON in paper mode",
+        "id": "G1",
+        "name": "Autopilot & paper mode",
+        "passed": true,
+        "status": "PASS",
+        "threshold": null,
+        "value": null
+      },
+      {
+        "cause": "strategy",
+        "detail": "No buy-blocking breaker active",
+        "id": "G2",
+        "name": "Circuit breakers",
+        "passed": true,
+        "status": "PASS",
+        "threshold": null,
+        "value": null
+      },
+      {
+        "cause": "strategy",
+        "detail": "Clean & liquid (\u20b925.0 Cr/day)",
+        "id": "G3",
+        "name": "Clean & liquid",
+        "passed": true,
+        "status": "PASS",
+        "threshold": 5.0,
+        "value": 25.0
+      },
+      {
+        "cause": "strategy",
+        "detail": "50 sh (\u20b950,000 <= cap \u20b9100,000, risk_rule, cost=0.28%)",
+        "id": "G4",
+        "name": "Size & cost cap",
+        "passed": true,
+        "status": "PASS",
+        "threshold": 100000.0,
+        "value": 50000.0
+      },
+      {
+        "cause": "strategy",
+        "detail": "1/5 slots, cash \u20b9800,000 >= outlay \u20b950,140",
+        "id": "G5",
+        "name": "Slots & cash",
+        "passed": true,
+        "status": "PASS",
+        "threshold": 5.0,
+        "value": 1.0
+      },
+      {
+        "cause": "strategy",
+        "detail": "Net R:R 2.25 >= 2.00 (method=measured_move)",
+        "id": "G6",
+        "name": "Net R:R >= min",
+        "passed": true,
+        "status": "PASS",
+        "threshold": 2.0,
+        "value": 2.25
+      },
+      {
+        "cause": "strategy",
+        "detail": "Stop 5.0% <= 8% (swing) [swing_low_or_atr]",
+        "id": "G7",
+        "name": "Horizon stop distance",
+        "passed": true,
+        "status": "PASS",
+        "threshold": 8.0,
+        "value": 5.0
+      },
+      {
+        "cause": "strategy",
+        "detail": "Score 4.10/5 >= 3.50",
+        "id": "G8",
+        "name": "Scorecard threshold",
+        "passed": true,
+        "status": "PASS",
+        "threshold": 3.5,
+        "value": 4.1
+      },
+      {
+        "cause": "strategy",
+        "detail": "PM=['BUY', 'BUY', 'BUY'], supportive=3/3, debate=BULL",
+        "id": "G9",
+        "name": "Agent agreement",
+        "passed": true,
+        "status": "PASS",
+        "threshold": 3.0,
+        "value": 3.0
+      },
+      {
+        "cause": "data",
+        "detail": "Calendar unreadable (timeout)",
+        "id": "G10",
+        "name": "Event window",
+        "passed": false,
+        "status": "UNKNOWN",
+        "threshold": null,
+        "value": null
+      },
+      {
+        "cause": "strategy",
+        "detail": "Fresh EOD bar, not circuit-locked",
+        "id": "G11",
+        "name": "Fresh data & no circuit lock",
+        "passed": true,
+        "status": "PASS",
+        "threshold": null,
+        "value": null
+      },
+      {
+        "cause": "strategy",
+        "detail": "Entries=0/2, sector_used=False, stopped_3d=False",
+        "id": "G12",
+        "name": "Daily & sector limits",
+        "passed": true,
+        "status": "PASS",
+        "threshold": 2.0,
+        "value": 0.0
+      },
+      {
+        "cause": "strategy",
+        "detail": "Week return +0.50% > -3.0%",
+        "id": "G13",
+        "name": "Weekly loss brake",
+        "passed": true,
+        "status": "PASS",
+        "threshold": -3.0,
+        "value": 0.5
+      },
+      {
+        "cause": "strategy",
+        "detail": "Cost $0.100 < $1.00",
+        "id": "G14",
+        "name": "LLM daily budget",
+        "passed": true,
+        "status": "PASS",
+        "threshold": 1.0,
+        "value": 0.1
+      }
+    ],
+    "symbol": "TCS"
+  },
+  "g11_stale": {
+    "date": "2026-06-02",
+    "failing_rules": [
+      "G11"
+    ],
+    "levels": {
+      "avg_traded_value_cr": 25.0,
+      "entry_high": 1000.0,
+      "entry_low": 990.0,
+      "gross_rr": 2.4,
+      "horizon_days": 15,
+      "net_rr": 2.25,
+      "position_value_inr": 50000.0,
+      "qty": 50,
+      "score": 4.1,
+      "sector": "IT",
+      "stop_distance_pct": 5.0,
+      "stop_loss": 950.0,
+      "target1": 1120.0,
+      "target2": 1180.0
+    },
+    "outcome": "SKIPPED",
+    "rule_causes": {
+      "G11": "data"
+    },
+    "rules": [
+      {
+        "detail": "Autopilot ON in paper mode",
+        "id": "G1",
+        "name": "Autopilot & paper mode",
+        "passed": true
+      },
+      {
+        "detail": "No buy-blocking breaker active",
+        "id": "G2",
+        "name": "Circuit breakers",
+        "passed": true
+      },
+      {
+        "detail": "Clean & liquid (\u20b925.0 Cr/day)",
+        "id": "G3",
+        "name": "Clean & liquid",
+        "passed": true
+      },
+      {
+        "detail": "50 sh (\u20b950,000, risk_rule)",
+        "id": "G4",
+        "name": "Size & cost cap",
+        "passed": true
+      },
+      {
+        "detail": "1/5 slots, cash \u20b9800,000",
+        "id": "G5",
+        "name": "Slots & cash",
+        "passed": true
+      },
+      {
+        "detail": "Net R:R 2.25 >= 2.00",
+        "id": "G6",
+        "name": "Net R:R >= min",
+        "passed": true
+      },
+      {
+        "detail": "Stop 5.0% <= 8% (swing)",
+        "id": "G7",
+        "name": "Horizon stop distance",
+        "passed": true
+      },
+      {
+        "detail": "Score 4.10/5 >= 3.50",
+        "id": "G8",
+        "name": "Scorecard threshold",
+        "passed": true
+      },
+      {
+        "detail": "PM=['BUY', 'BUY', 'BUY'], supportive=3/3, debate=BULL",
+        "id": "G9",
+        "name": "Agent agreement",
+        "passed": true
+      },
+      {
+        "detail": "No results/ex-date/board meeting in window",
+        "id": "G10",
+        "name": "Event window",
+        "passed": true
+      },
+      {
+        "detail": "Stale data or circuit-locked",
+        "id": "G11",
+        "name": "Fresh data & no circuit lock",
+        "passed": false
+      },
+      {
+        "detail": "Entries=0/2, sector_used=False, stopped_3d=False",
+        "id": "G12",
+        "name": "Daily & sector limits",
+        "passed": true
+      },
+      {
+        "detail": "Week return +0.50% > -3.0%",
+        "id": "G13",
+        "name": "Weekly loss brake",
+        "passed": true
+      },
+      {
+        "detail": "Cost $0.100 < $1.00",
+        "id": "G14",
+        "name": "LLM daily budget",
+        "passed": true
+      }
+    ],
+    "structured_rules": [
+      {
+        "cause": "strategy",
+        "detail": "Autopilot ON in paper mode",
+        "id": "G1",
+        "name": "Autopilot & paper mode",
+        "passed": true,
+        "status": "PASS",
+        "threshold": null,
+        "value": null
+      },
+      {
+        "cause": "strategy",
+        "detail": "No buy-blocking breaker active",
+        "id": "G2",
+        "name": "Circuit breakers",
+        "passed": true,
+        "status": "PASS",
+        "threshold": null,
+        "value": null
+      },
+      {
+        "cause": "strategy",
+        "detail": "Clean & liquid (\u20b925.0 Cr/day)",
+        "id": "G3",
+        "name": "Clean & liquid",
+        "passed": true,
+        "status": "PASS",
+        "threshold": 5.0,
+        "value": 25.0
+      },
+      {
+        "cause": "strategy",
+        "detail": "50 sh (\u20b950,000 <= cap \u20b9100,000, risk_rule, cost=0.28%)",
+        "id": "G4",
+        "name": "Size & cost cap",
+        "passed": true,
+        "status": "PASS",
+        "threshold": 100000.0,
+        "value": 50000.0
+      },
+      {
+        "cause": "strategy",
+        "detail": "1/5 slots, cash \u20b9800,000 >= outlay \u20b950,140",
+        "id": "G5",
+        "name": "Slots & cash",
+        "passed": true,
+        "status": "PASS",
+        "threshold": 5.0,
+        "value": 1.0
+      },
+      {
+        "cause": "strategy",
+        "detail": "Net R:R 2.25 >= 2.00 (method=measured_move)",
+        "id": "G6",
+        "name": "Net R:R >= min",
+        "passed": true,
+        "status": "PASS",
+        "threshold": 2.0,
+        "value": 2.25
+      },
+      {
+        "cause": "strategy",
+        "detail": "Stop 5.0% <= 8% (swing) [swing_low_or_atr]",
+        "id": "G7",
+        "name": "Horizon stop distance",
+        "passed": true,
+        "status": "PASS",
+        "threshold": 8.0,
+        "value": 5.0
+      },
+      {
+        "cause": "strategy",
+        "detail": "Score 4.10/5 >= 3.50",
+        "id": "G8",
+        "name": "Scorecard threshold",
+        "passed": true,
+        "status": "PASS",
+        "threshold": 3.5,
+        "value": 4.1
+      },
+      {
+        "cause": "strategy",
+        "detail": "PM=['BUY', 'BUY', 'BUY'], supportive=3/3, debate=BULL",
+        "id": "G9",
+        "name": "Agent agreement",
+        "passed": true,
+        "status": "PASS",
+        "threshold": 3.0,
+        "value": 3.0
+      },
+      {
+        "cause": "strategy",
+        "detail": "No results/ex-date/board meeting in window",
+        "id": "G10",
+        "name": "Event window",
+        "passed": true,
+        "status": "PASS",
+        "threshold": null,
+        "value": null
+      },
+      {
+        "cause": "data",
+        "detail": "Stale data or circuit-locked",
+        "id": "G11",
+        "name": "Fresh data & no circuit lock",
+        "passed": false,
+        "status": "FAIL",
+        "threshold": null,
+        "value": null
+      },
+      {
+        "cause": "strategy",
+        "detail": "Entries=0/2, sector_used=False, stopped_3d=False",
+        "id": "G12",
+        "name": "Daily & sector limits",
+        "passed": true,
+        "status": "PASS",
+        "threshold": 2.0,
+        "value": 0.0
+      },
+      {
+        "cause": "strategy",
+        "detail": "Week return +0.50% > -3.0%",
+        "id": "G13",
+        "name": "Weekly loss brake",
+        "passed": true,
+        "status": "PASS",
+        "threshold": -3.0,
+        "value": 0.5
+      },
+      {
+        "cause": "strategy",
+        "detail": "Cost $0.100 < $1.00",
+        "id": "G14",
+        "name": "LLM daily budget",
+        "passed": true,
+        "status": "PASS",
+        "threshold": 1.0,
+        "value": 0.1
+      }
+    ],
+    "symbol": "TCS"
+  },
+  "g3_illiquid": {
+    "date": "2026-06-02",
+    "failing_rules": [
+      "G3"
+    ],
+    "levels": {
+      "avg_traded_value_cr": 2.0,
+      "entry_high": 1000.0,
+      "entry_low": 990.0,
+      "gross_rr": 2.4,
+      "horizon_days": 15,
+      "net_rr": 2.25,
+      "position_value_inr": 50000.0,
+      "qty": 50,
+      "score": 4.1,
+      "sector": "IT",
+      "stop_distance_pct": 5.0,
+      "stop_loss": 950.0,
+      "target1": 1120.0,
+      "target2": 1180.0
+    },
+    "outcome": "SKIPPED",
+    "rule_causes": {
+      "G3": "strategy"
+    },
+    "rules": [
+      {
+        "detail": "Autopilot ON in paper mode",
+        "id": "G1",
+        "name": "Autopilot & paper mode",
+        "passed": true
+      },
+      {
+        "detail": "No buy-blocking breaker active",
+        "id": "G2",
+        "name": "Circuit breakers",
+        "passed": true
+      },
+      {
+        "detail": "20D avg traded value \u20b92.0 Cr < \u20b95.0 Cr",
+        "id": "G3",
+        "name": "Clean & liquid",
+        "passed": false
+      },
+      {
+        "detail": "50 sh (\u20b950,000, risk_rule)",
+        "id": "G4",
+        "name": "Size & cost cap",
+        "passed": true
+      },
+      {
+        "detail": "1/5 slots, cash \u20b9800,000",
+        "id": "G5",
+        "name": "Slots & cash",
+        "passed": true
+      },
+      {
+        "detail": "Net R:R 2.25 >= 2.00",
+        "id": "G6",
+        "name": "Net R:R >= min",
+        "passed": true
+      },
+      {
+        "detail": "Stop 5.0% <= 8% (swing)",
+        "id": "G7",
+        "name": "Horizon stop distance",
+        "passed": true
+      },
+      {
+        "detail": "Score 4.10/5 >= 3.50",
+        "id": "G8",
+        "name": "Scorecard threshold",
+        "passed": true
+      },
+      {
+        "detail": "PM=['BUY', 'BUY', 'BUY'], supportive=3/3, debate=BULL",
+        "id": "G9",
+        "name": "Agent agreement",
+        "passed": true
+      },
+      {
+        "detail": "No results/ex-date/board meeting in window",
+        "id": "G10",
+        "name": "Event window",
+        "passed": true
+      },
+      {
+        "detail": "Fresh EOD bar, not circuit-locked",
+        "id": "G11",
+        "name": "Fresh data & no circuit lock",
+        "passed": true
+      },
+      {
+        "detail": "Entries=0/2, sector_used=False, stopped_3d=False",
+        "id": "G12",
+        "name": "Daily & sector limits",
+        "passed": true
+      },
+      {
+        "detail": "Week return +0.50% > -3.0%",
+        "id": "G13",
+        "name": "Weekly loss brake",
+        "passed": true
+      },
+      {
+        "detail": "Cost $0.100 < $1.00",
+        "id": "G14",
+        "name": "LLM daily budget",
+        "passed": true
+      }
+    ],
+    "structured_rules": [
+      {
+        "cause": "strategy",
+        "detail": "Autopilot ON in paper mode",
+        "id": "G1",
+        "name": "Autopilot & paper mode",
+        "passed": true,
+        "status": "PASS",
+        "threshold": null,
+        "value": null
+      },
+      {
+        "cause": "strategy",
+        "detail": "No buy-blocking breaker active",
+        "id": "G2",
+        "name": "Circuit breakers",
+        "passed": true,
+        "status": "PASS",
+        "threshold": null,
+        "value": null
+      },
+      {
+        "cause": "strategy",
+        "detail": "20D avg traded value \u20b92.0 Cr < \u20b95.0 Cr",
+        "id": "G3",
+        "name": "Clean & liquid",
+        "passed": false,
+        "status": "FAIL",
+        "threshold": 5.0,
+        "value": 2.0
+      },
+      {
+        "cause": "strategy",
+        "detail": "50 sh (\u20b950,000 <= cap \u20b9100,000, risk_rule, cost=0.28%)",
+        "id": "G4",
+        "name": "Size & cost cap",
+        "passed": true,
+        "status": "PASS",
+        "threshold": 100000.0,
+        "value": 50000.0
+      },
+      {
+        "cause": "strategy",
+        "detail": "1/5 slots, cash \u20b9800,000 >= outlay \u20b950,140",
+        "id": "G5",
+        "name": "Slots & cash",
+        "passed": true,
+        "status": "PASS",
+        "threshold": 5.0,
+        "value": 1.0
+      },
+      {
+        "cause": "strategy",
+        "detail": "Net R:R 2.25 >= 2.00 (method=measured_move)",
+        "id": "G6",
+        "name": "Net R:R >= min",
+        "passed": true,
+        "status": "PASS",
+        "threshold": 2.0,
+        "value": 2.25
+      },
+      {
+        "cause": "strategy",
+        "detail": "Stop 5.0% <= 8% (swing) [swing_low_or_atr]",
+        "id": "G7",
+        "name": "Horizon stop distance",
+        "passed": true,
+        "status": "PASS",
+        "threshold": 8.0,
+        "value": 5.0
+      },
+      {
+        "cause": "strategy",
+        "detail": "Score 4.10/5 >= 3.50",
+        "id": "G8",
+        "name": "Scorecard threshold",
+        "passed": true,
+        "status": "PASS",
+        "threshold": 3.5,
+        "value": 4.1
+      },
+      {
+        "cause": "strategy",
+        "detail": "PM=['BUY', 'BUY', 'BUY'], supportive=3/3, debate=BULL",
+        "id": "G9",
+        "name": "Agent agreement",
+        "passed": true,
+        "status": "PASS",
+        "threshold": 3.0,
+        "value": 3.0
+      },
+      {
+        "cause": "strategy",
+        "detail": "No results/ex-date/board meeting in window",
+        "id": "G10",
+        "name": "Event window",
+        "passed": true,
+        "status": "PASS",
+        "threshold": null,
+        "value": null
+      },
+      {
+        "cause": "strategy",
+        "detail": "Fresh EOD bar, not circuit-locked",
+        "id": "G11",
+        "name": "Fresh data & no circuit lock",
+        "passed": true,
+        "status": "PASS",
+        "threshold": null,
+        "value": null
+      },
+      {
+        "cause": "strategy",
+        "detail": "Entries=0/2, sector_used=False, stopped_3d=False",
+        "id": "G12",
+        "name": "Daily & sector limits",
+        "passed": true,
+        "status": "PASS",
+        "threshold": 2.0,
+        "value": 0.0
+      },
+      {
+        "cause": "strategy",
+        "detail": "Week return +0.50% > -3.0%",
+        "id": "G13",
+        "name": "Weekly loss brake",
+        "passed": true,
+        "status": "PASS",
+        "threshold": -3.0,
+        "value": 0.5
+      },
+      {
+        "cause": "strategy",
+        "detail": "Cost $0.100 < $1.00",
+        "id": "G14",
+        "name": "LLM daily budget",
+        "passed": true,
+        "status": "PASS",
+        "threshold": 1.0,
+        "value": 0.1
+      }
+    ],
+    "symbol": "TCS"
+  },
+  "g3_unknown": {
+    "date": "2026-06-02",
+    "failing_rules": [
+      "G3"
+    ],
+    "levels": {
+      "avg_traded_value_cr": 25.0,
+      "entry_high": 1000.0,
+      "entry_low": 990.0,
+      "gross_rr": 2.4,
+      "horizon_days": 15,
+      "net_rr": 2.25,
+      "position_value_inr": 50000.0,
+      "qty": 50,
+      "score": 4.1,
+      "sector": "IT",
+      "stop_distance_pct": 5.0,
+      "stop_loss": 950.0,
+      "target1": 1120.0,
+      "target2": 1180.0
+    },
+    "outcome": "SKIPPED",
+    "rule_causes": {
+      "G3": "data"
+    },
+    "rules": [
+      {
+        "detail": "Autopilot ON in paper mode",
+        "id": "G1",
+        "name": "Autopilot & paper mode",
+        "passed": true
+      },
+      {
+        "detail": "No buy-blocking breaker active",
+        "id": "G2",
+        "name": "Circuit breakers",
+        "passed": true
+      },
+      {
+        "detail": "ASM/GSM list unreachable (fail closed)",
+        "id": "G3",
+        "name": "Clean & liquid",
+        "passed": false
+      },
+      {
+        "detail": "50 sh (\u20b950,000, risk_rule)",
+        "id": "G4",
+        "name": "Size & cost cap",
+        "passed": true
+      },
+      {
+        "detail": "1/5 slots, cash \u20b9800,000",
+        "id": "G5",
+        "name": "Slots & cash",
+        "passed": true
+      },
+      {
+        "detail": "Net R:R 2.25 >= 2.00",
+        "id": "G6",
+        "name": "Net R:R >= min",
+        "passed": true
+      },
+      {
+        "detail": "Stop 5.0% <= 8% (swing)",
+        "id": "G7",
+        "name": "Horizon stop distance",
+        "passed": true
+      },
+      {
+        "detail": "Score 4.10/5 >= 3.50",
+        "id": "G8",
+        "name": "Scorecard threshold",
+        "passed": true
+      },
+      {
+        "detail": "PM=['BUY', 'BUY', 'BUY'], supportive=3/3, debate=BULL",
+        "id": "G9",
+        "name": "Agent agreement",
+        "passed": true
+      },
+      {
+        "detail": "No results/ex-date/board meeting in window",
+        "id": "G10",
+        "name": "Event window",
+        "passed": true
+      },
+      {
+        "detail": "Fresh EOD bar, not circuit-locked",
+        "id": "G11",
+        "name": "Fresh data & no circuit lock",
+        "passed": true
+      },
+      {
+        "detail": "Entries=0/2, sector_used=False, stopped_3d=False",
+        "id": "G12",
+        "name": "Daily & sector limits",
+        "passed": true
+      },
+      {
+        "detail": "Week return +0.50% > -3.0%",
+        "id": "G13",
+        "name": "Weekly loss brake",
+        "passed": true
+      },
+      {
+        "detail": "Cost $0.100 < $1.00",
+        "id": "G14",
+        "name": "LLM daily budget",
+        "passed": true
+      }
+    ],
+    "structured_rules": [
+      {
+        "cause": "strategy",
+        "detail": "Autopilot ON in paper mode",
+        "id": "G1",
+        "name": "Autopilot & paper mode",
+        "passed": true,
+        "status": "PASS",
+        "threshold": null,
+        "value": null
+      },
+      {
+        "cause": "strategy",
+        "detail": "No buy-blocking breaker active",
+        "id": "G2",
+        "name": "Circuit breakers",
+        "passed": true,
+        "status": "PASS",
+        "threshold": null,
+        "value": null
+      },
+      {
+        "cause": "data",
+        "detail": "ASM/GSM list unreachable (fail closed)",
+        "id": "G3",
+        "name": "Clean & liquid",
+        "passed": false,
+        "status": "UNKNOWN",
+        "threshold": 5.0,
+        "value": 25.0
+      },
+      {
+        "cause": "strategy",
+        "detail": "50 sh (\u20b950,000 <= cap \u20b9100,000, risk_rule, cost=0.28%)",
+        "id": "G4",
+        "name": "Size & cost cap",
+        "passed": true,
+        "status": "PASS",
+        "threshold": 100000.0,
+        "value": 50000.0
+      },
+      {
+        "cause": "strategy",
+        "detail": "1/5 slots, cash \u20b9800,000 >= outlay \u20b950,140",
+        "id": "G5",
+        "name": "Slots & cash",
+        "passed": true,
+        "status": "PASS",
+        "threshold": 5.0,
+        "value": 1.0
+      },
+      {
+        "cause": "strategy",
+        "detail": "Net R:R 2.25 >= 2.00 (method=measured_move)",
+        "id": "G6",
+        "name": "Net R:R >= min",
+        "passed": true,
+        "status": "PASS",
+        "threshold": 2.0,
+        "value": 2.25
+      },
+      {
+        "cause": "strategy",
+        "detail": "Stop 5.0% <= 8% (swing) [swing_low_or_atr]",
+        "id": "G7",
+        "name": "Horizon stop distance",
+        "passed": true,
+        "status": "PASS",
+        "threshold": 8.0,
+        "value": 5.0
+      },
+      {
+        "cause": "strategy",
+        "detail": "Score 4.10/5 >= 3.50",
+        "id": "G8",
+        "name": "Scorecard threshold",
+        "passed": true,
+        "status": "PASS",
+        "threshold": 3.5,
+        "value": 4.1
+      },
+      {
+        "cause": "strategy",
+        "detail": "PM=['BUY', 'BUY', 'BUY'], supportive=3/3, debate=BULL",
+        "id": "G9",
+        "name": "Agent agreement",
+        "passed": true,
+        "status": "PASS",
+        "threshold": 3.0,
+        "value": 3.0
+      },
+      {
+        "cause": "strategy",
+        "detail": "No results/ex-date/board meeting in window",
+        "id": "G10",
+        "name": "Event window",
+        "passed": true,
+        "status": "PASS",
+        "threshold": null,
+        "value": null
+      },
+      {
+        "cause": "strategy",
+        "detail": "Fresh EOD bar, not circuit-locked",
+        "id": "G11",
+        "name": "Fresh data & no circuit lock",
+        "passed": true,
+        "status": "PASS",
+        "threshold": null,
+        "value": null
+      },
+      {
+        "cause": "strategy",
+        "detail": "Entries=0/2, sector_used=False, stopped_3d=False",
+        "id": "G12",
+        "name": "Daily & sector limits",
+        "passed": true,
+        "status": "PASS",
+        "threshold": 2.0,
+        "value": 0.0
+      },
+      {
+        "cause": "strategy",
+        "detail": "Week return +0.50% > -3.0%",
+        "id": "G13",
+        "name": "Weekly loss brake",
+        "passed": true,
+        "status": "PASS",
+        "threshold": -3.0,
+        "value": 0.5
+      },
+      {
+        "cause": "strategy",
+        "detail": "Cost $0.100 < $1.00",
+        "id": "G14",
+        "name": "LLM daily budget",
+        "passed": true,
+        "status": "PASS",
+        "threshold": 1.0,
+        "value": 0.1
+      }
+    ],
+    "symbol": "TCS"
+  },
+  "g6_g7_fail": {
+    "date": "2026-06-02",
+    "failing_rules": [
+      "G6",
+      "G7"
+    ],
+    "levels": {
+      "avg_traded_value_cr": 25.0,
+      "entry_high": 1000.0,
+      "entry_low": 990.0,
+      "gross_rr": 1.0,
+      "horizon_days": 15,
+      "net_rr": 0.92,
+      "position_value_inr": 10000.0,
+      "qty": 10,
+      "score": 4.1,
+      "sector": "IT",
+      "stop_distance_pct": 10.0,
+      "stop_loss": 900.0,
+      "target1": 1100.0,
+      "target2": 1150.0
+    },
+    "outcome": "SKIPPED",
+    "rule_causes": {
+      "G6": "strategy",
+      "G7": "strategy"
+    },
+    "rules": [
+      {
+        "detail": "Autopilot ON in paper mode",
+        "id": "G1",
+        "name": "Autopilot & paper mode",
+        "passed": true
+      },
+      {
+        "detail": "No buy-blocking breaker active",
+        "id": "G2",
+        "name": "Circuit breakers",
+        "passed": true
+      },
+      {
+        "detail": "Clean & liquid (\u20b925.0 Cr/day)",
+        "id": "G3",
+        "name": "Clean & liquid",
+        "passed": true
+      },
+      {
+        "detail": "10 sh (\u20b910,000, risk_rule)",
+        "id": "G4",
+        "name": "Size & cost cap",
+        "passed": true
+      },
+      {
+        "detail": "1/5 slots, cash \u20b9800,000",
+        "id": "G5",
+        "name": "Slots & cash",
+        "passed": true
+      },
+      {
+        "detail": "Net R:R 0.92 < 2.00",
+        "id": "G6",
+        "name": "Net R:R >= min",
+        "passed": false
+      },
+      {
+        "detail": "Stop 10.0% > 8% (swing)",
+        "id": "G7",
+        "name": "Horizon stop distance",
+        "passed": false
+      },
+      {
+        "detail": "Score 4.10/5 >= 3.50",
+        "id": "G8",
+        "name": "Scorecard threshold",
+        "passed": true
+      },
+      {
+        "detail": "PM=['BUY', 'BUY', 'BUY'], supportive=3/3, debate=BULL",
+        "id": "G9",
+        "name": "Agent agreement",
+        "passed": true
+      },
+      {
+        "detail": "No results/ex-date/board meeting in window",
+        "id": "G10",
+        "name": "Event window",
+        "passed": true
+      },
+      {
+        "detail": "Fresh EOD bar, not circuit-locked",
+        "id": "G11",
+        "name": "Fresh data & no circuit lock",
+        "passed": true
+      },
+      {
+        "detail": "Entries=0/2, sector_used=False, stopped_3d=False",
+        "id": "G12",
+        "name": "Daily & sector limits",
+        "passed": true
+      },
+      {
+        "detail": "Week return +0.50% > -3.0%",
+        "id": "G13",
+        "name": "Weekly loss brake",
+        "passed": true
+      },
+      {
+        "detail": "Cost $0.100 < $1.00",
+        "id": "G14",
+        "name": "LLM daily budget",
+        "passed": true
+      }
+    ],
+    "structured_rules": [
+      {
+        "cause": "strategy",
+        "detail": "Autopilot ON in paper mode",
+        "id": "G1",
+        "name": "Autopilot & paper mode",
+        "passed": true,
+        "status": "PASS",
+        "threshold": null,
+        "value": null
+      },
+      {
+        "cause": "strategy",
+        "detail": "No buy-blocking breaker active",
+        "id": "G2",
+        "name": "Circuit breakers",
+        "passed": true,
+        "status": "PASS",
+        "threshold": null,
+        "value": null
+      },
+      {
+        "cause": "strategy",
+        "detail": "Clean & liquid (\u20b925.0 Cr/day)",
+        "id": "G3",
+        "name": "Clean & liquid",
+        "passed": true,
+        "status": "PASS",
+        "threshold": 5.0,
+        "value": 25.0
+      },
+      {
+        "cause": "strategy",
+        "detail": "10 sh (\u20b910,000 <= cap \u20b9100,000, risk_rule, cost=0.28%)",
+        "id": "G4",
+        "name": "Size & cost cap",
+        "passed": true,
+        "status": "PASS",
+        "threshold": 100000.0,
+        "value": 10000.0
+      },
+      {
+        "cause": "strategy",
+        "detail": "1/5 slots, cash \u20b9800,000 >= outlay \u20b910,028",
+        "id": "G5",
+        "name": "Slots & cash",
+        "passed": true,
+        "status": "PASS",
+        "threshold": 5.0,
+        "value": 1.0
+      },
+      {
+        "cause": "strategy",
+        "detail": "Net R:R 0.92 < 2.00 (method=resistance)",
+        "id": "G6",
+        "name": "Net R:R >= min",
+        "passed": false,
+        "status": "FAIL",
+        "threshold": 2.0,
+        "value": 0.92
+      },
+      {
+        "cause": "strategy",
+        "detail": "Stop 10.0% > 8% (swing) [swing_low_or_atr]",
+        "id": "G7",
+        "name": "Horizon stop distance",
+        "passed": false,
+        "status": "FAIL",
+        "threshold": 8.0,
+        "value": 10.0
+      },
+      {
+        "cause": "strategy",
+        "detail": "Score 4.10/5 >= 3.50",
+        "id": "G8",
+        "name": "Scorecard threshold",
+        "passed": true,
+        "status": "PASS",
+        "threshold": 3.5,
+        "value": 4.1
+      },
+      {
+        "cause": "strategy",
+        "detail": "PM=['BUY', 'BUY', 'BUY'], supportive=3/3, debate=BULL",
+        "id": "G9",
+        "name": "Agent agreement",
+        "passed": true,
+        "status": "PASS",
+        "threshold": 3.0,
+        "value": 3.0
+      },
+      {
+        "cause": "strategy",
+        "detail": "No results/ex-date/board meeting in window",
+        "id": "G10",
+        "name": "Event window",
+        "passed": true,
+        "status": "PASS",
+        "threshold": null,
+        "value": null
+      },
+      {
+        "cause": "strategy",
+        "detail": "Fresh EOD bar, not circuit-locked",
+        "id": "G11",
+        "name": "Fresh data & no circuit lock",
+        "passed": true,
+        "status": "PASS",
+        "threshold": null,
+        "value": null
+      },
+      {
+        "cause": "strategy",
+        "detail": "Entries=0/2, sector_used=False, stopped_3d=False",
+        "id": "G12",
+        "name": "Daily & sector limits",
+        "passed": true,
+        "status": "PASS",
+        "threshold": 2.0,
+        "value": 0.0
+      },
+      {
+        "cause": "strategy",
+        "detail": "Week return +0.50% > -3.0%",
+        "id": "G13",
+        "name": "Weekly loss brake",
+        "passed": true,
+        "status": "PASS",
+        "threshold": -3.0,
+        "value": 0.5
+      },
+      {
+        "cause": "strategy",
+        "detail": "Cost $0.100 < $1.00",
+        "id": "G14",
+        "name": "LLM daily budget",
+        "passed": true,
+        "status": "PASS",
+        "threshold": 1.0,
+        "value": 0.1
+      }
+    ],
+    "symbol": "TCS"
+  }
+}

@@ -84,6 +84,11 @@ def build_message(event: AlertEvent, dashboard_base_url: str = "") -> dict[str, 
             f"*{p.get('candidates_with_unknown', 0)}/{p.get('total_candidates', 0)}* candidates "
             f"({p.get('pct_unknown', 0):.0f}%) had UNKNOWN gate status on: `{gates}`"
         )
+    elif event.kind == "UNIVERSE_DEGRADED":
+        lines.append(
+            f"Screening halted for {event.run_date}: {p.get('reason', 'eligible universe below floor')}. "
+            f"Eligible: {p.get('eligible_count', 0)} vs median {p.get('median_count', 0)}. Exits still managed."
+        )
     elif event.kind == "DIGEST_PRE_MARKET":
         lines.append(
             f"Queued orders: {p.get('queued_count', 0)} | Watchlist candidates: {p.get('watchlist_count', 0)}"

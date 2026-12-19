@@ -131,6 +131,9 @@ class Settings(BaseSettings):
     # Optional trade date override (yyyy-mm-dd) for backfill / manual runs
     trade_date: str = Field(default="")
 
+    # Screening mode: legacy (default) | shadow | deterministic
+    screen_mode: Literal["legacy", "shadow", "deterministic"] = Field(default="legacy")
+
     # NSE Bhavcopy market-bar store (Option A)
     bhavcopy_enabled: bool = Field(default=True)
     bhavcopy_lookback_days: int = Field(default=300)

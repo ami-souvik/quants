@@ -49,38 +49,46 @@ def run_research_step(
     fetch_corp_actions_fn: Callable[[str], list[dict[str, Any]]],
     restriction_status_fn: Callable[[str], str],
     fetch_scan_bars_fn: Callable[[], dict[str, list[dict[str, Any]]]] | None = None,
+    override_candidates: list[Candidate] | None = None,
+    override_scanned_count: int | None = None,
 ) -> ResearchStepResult:
     """
-    Scan all liquid NSE universe candidates (full NIFTY 500 from Bhavcopy when available)
-    and run the LangGraph research pipeline for up to `max_candidates` winners.
+    Scan all liquid NSE universe candidates (or use `override_candidates` from the
+    deterministic full-EQ screen, including an empty list for zero LLM cost) and run
+    the LangGraph research pipeline for each candidate.
     Stops researching new candidates if daily LLM budget is exhausted (G14).
     """
     res = ResearchStepResult()
 
-    if fetch_scan_bars_fn is not None:
-        universe_bars = fetch_scan_bars_fn()
-        for sym, bars in universe_bars.items():
-            if bars:
-                res.current_prices[sym] = float(bars[-1]["close"])
+    if override_candidates is not None:
+        candidates = list(override_candidates)
+        res.candidates = candidates
+        res.scanned_count = int(override_scanned_count) if override_scanned_count is not None else len(candidates)
     else:
-        universe_bars = {}
-        for meta in get_liquid_universe():
-            try:
-                bars = fetch_bars_fn(meta.symbol)
+        if fetch_scan_bars_fn is not None:
+            universe_bars = fetch_scan_bars_fn()
+            for sym, bars in universe_bars.items():
                 if bars:
-                    universe_bars[meta.symbol] = bars
-                    res.current_prices[meta.symbol] = float(bars[-1]["close"])
-            except Exception:
-                continue
+                    res.current_prices[sym] = float(bars[-1]["close"])
+        else:
+            universe_bars = {}
+            for meta in get_liquid_universe():
+                try:
+                    bars = fetch_bars_fn(meta.symbol)
+                    if bars:
+                        universe_bars[meta.symbol] = bars
+                        res.current_prices[meta.symbol] = float(bars[-1]["close"])
+                except Exception:
+                    continue
 
-    res.scanned_count = len(universe_bars)
-    fii_net = float(fii_dii.get("fii_net_buy_cr", 0.0)) + float(fii_dii.get("dii_net_buy_cr", 0.0))
-    candidates = scan_candidates(
-        market_bars=universe_bars,
-        fii_dii_net_cr=fii_net,
-        max_candidates=max_candidates,
-    )
-    res.candidates = candidates
+        res.scanned_count = len(universe_bars)
+        fii_net = float(fii_dii.get("fii_net_buy_cr", 0.0)) + float(fii_dii.get("dii_net_buy_cr", 0.0))
+        candidates = scan_candidates(
+            market_bars=universe_bars,
+            fii_dii_net_cr=fii_net,
+            max_candidates=max_candidates,
+        )
+        res.candidates = candidates
 
     for cand in candidates:
         ticker = cand.symbol

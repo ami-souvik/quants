@@ -24,6 +24,19 @@ logger = logging.getLogger(__name__)
 
 _MAX_CANDIDATES = 8
 _MIN_BARS_REQUIRED = 19
+BREAKOUT_LOOKBACK = 20
+ALREADY_RAN_RET_20D_PCT = 20.0
+BREAKOUT_DEFAULT_VOL_RATIO = 1.5
+
+
+def is_already_ran(ret_20d_pct: float) -> bool:
+    """Shared `already_ran` definition reused by legacy scanner and deterministic screen."""
+    return float(ret_20d_pct) > ALREADY_RAN_RET_20D_PCT
+
+
+def is_breakout_trigger(close: float, high_20: float) -> bool:
+    """Shared 20-day breakout price trigger reused by legacy scanner and deterministic screen."""
+    return float(close) > float(high_20)
 
 
 @dataclass
@@ -96,10 +109,10 @@ def score_universe_bars(
         high_20 = float(pd.to_numeric(prev["high"], errors="coerce").max())
         close_start = float(prev.iloc[0]["close"])
         ret_20d = ((close - close_start) / close_start * 100.0) if close_start > 0 else 0.0
-        already_ran = ret_20d > 20.0
+        already_ran = is_already_ran(ret_20d)
 
         vol_ratio = (vol / median_vol_20) if median_vol_20 > 0 else 0.0
-        is_breakout = close > high_20 and vol_ratio >= 1.5
+        is_breakout = is_breakout_trigger(close, high_20) and vol_ratio >= BREAKOUT_DEFAULT_VOL_RATIO
         is_vol_spike = vol_ratio >= 2.0 and close >= open_p
 
         if not (is_breakout or is_vol_spike):
