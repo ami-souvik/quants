@@ -316,6 +316,14 @@ def _build_market_data(ticker: str, trade_date: date, runtime=None) -> dict:
     )
     latest_date = str(bars_list[-1]["date"])[:10] if bars_list else ""
 
+    known_fundamentals: dict = {}
+    if runtime is not None and hasattr(runtime, "fetch_fundamentals"):
+        try:
+            known_fundamentals = runtime.fetch_fundamentals(ticker, trade_date.isoformat()) or {}
+        except Exception as exc:
+            logger.warning("[market_data][%s] Fundamentals lookup failed (using empty): %s", ticker, exc)
+            known_fundamentals = {}
+
     return {
         "close_price": close_price,
         "last_5d_ohlcv": last_5d_list,
@@ -323,7 +331,7 @@ def _build_market_data(ticker: str, trade_date: date, runtime=None) -> dict:
         "avg_traded_value_cr": round(avg_tv_cr, 2),
         "latest_bar_date": latest_date,
         "macro_context": {},       # populated by _build_macro_context() in runner
-        "known_fundamentals": {},  # Phase 1: empty; agents note staleness
+        "known_fundamentals": known_fundamentals,
         **indicators,
     }
 

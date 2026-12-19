@@ -46,6 +46,8 @@ class PortfolioManagerAgent(BaseAgent):
         is_restricted: bool,
         rules: EffectiveRules | None = None,
         lessons_context: str = "",
+        close_price: float = 0.0,
+        pct_change_1d: float = 0.0,
     ) -> tuple[PMDecision, TokenUsage, bool]:
         """
         Returns (PMDecision, token_usage, schema_valid).
@@ -83,6 +85,8 @@ class PortfolioManagerAgent(BaseAgent):
             round_trip_cost_bps=f"{eff.round_trip_cost_bps:.1f}",
             max_horizon_days=eff.max_horizon_days,
             lessons_context=lessons_context or "None yet.",
+            close_price=f"{close_price:,.2f}" if close_price and close_price > 0 else "N/A",
+            pct_change_1d=f"{pct_change_1d:+.2f}",
         )
 
         total_usage = TokenUsage(agent=self.name, model=self.model)

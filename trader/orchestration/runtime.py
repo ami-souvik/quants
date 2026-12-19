@@ -23,6 +23,7 @@ from trader.ingestion.bhavcopy import (
 )
 from trader.ingestion.corporate_actions import fetch_corporate_actions
 from trader.ingestion.fii_dii import fetch_fii_dii_flows
+from trader.ingestion.fundamentals import fetch_fundamentals
 from trader.ingestion.market_data import fetch_eod_ohlcv, fetch_nifty50_index
 from trader.ingestion.news import fetch_news_for_ticker
 from trader.ingestion.restrictions import check_restriction_status, get_restriction_meta
@@ -167,8 +168,12 @@ class LiveRuntime:
             ticker=symbol,
             company_name=company_name,
             agent_name="news_sentiment",
-            hours_back=24,
+            hours_back=72,
+            trade_date=trade_date,
         )
+
+    def fetch_fundamentals(self, symbol: str, trade_date: str) -> dict[str, Any]:
+        return fetch_fundamentals(symbol, trade_date=trade_date)
 
     def fetch_corporate_actions(self, symbol: str) -> list[dict[str, Any]]:
         return fetch_corporate_actions(symbol, days_window=7)

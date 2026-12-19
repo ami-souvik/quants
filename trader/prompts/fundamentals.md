@@ -14,13 +14,13 @@ You are the Fundamentals Analyst. Assess the fundamental health and valuation co
 - Nifty 1-day return: {nifty_1d_pct}%
 - Nifty 5-day return: {nifty_5d_pct}%
 
-## Known fundamentals (may be up to 90 days stale — flag if so)
+## Known fundamentals (source: {fundamentals_source}, as of: {fundamentals_as_of}; flag staleness if N/A or old)
 - PE Ratio:            {pe_ratio}
 - PB Ratio:            {pb_ratio}
 - ROE:                 {roe}%
 - Debt/Equity:         {debt_equity}
 - Revenue Growth YoY:  {revenue_growth_yoy}%
-- Promoter Holding:    {promoter_holding_pct}%
+- Promoter Holding:    {promoter_holding_pct}% (insider holding proxy if from yfinance)
 
 ## What to assess
 1. Valuation: is the stock cheap, fair, or expensive vs sector peers?

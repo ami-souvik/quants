@@ -18,7 +18,8 @@ This is a paper-trading simulation on a ₹{capital_inr} portfolio. Note: final 
 ### Advisory Lessons from Weekly Review:
 {lessons_context}
 
-## Current portfolio state
+## Current stock & portfolio state
+- Current close price: ₹{close_price} ({pct_change_1d}% 1d)
 - Cash available: ₹{cash_available}
 - Open positions: {open_positions_count} / {max_open_positions} max
 - This ticker's position: {position_qty} shares @ avg ₹{avg_price}, held {days_held} days

@@ -27,6 +27,16 @@ logger = logging.getLogger(__name__)
 IST = ZoneInfo("Asia/Kolkata")
 _NEWS_CACHE_TTL = 3600  # 1 hour
 C = Cache(ttl=_NEWS_CACHE_TTL)
+C_FEED = Cache(ttl=_NEWS_CACHE_TTL)
+
+_LEGAL_SUFFIX_RE = re.compile(
+    r"\s+(?:&?\s*co\.?|company|limited|ltd\.?|private|pvt\.?|corporation|corp\.?|incorporated|inc\.?|llp)$",
+    re.IGNORECASE,
+)
+_SECONDARY_SUFFIX_RE = re.compile(
+    r"\s+(?:india|industries|industry|enterprises|holdings|group|international|global)$",
+    re.IGNORECASE,
+)
 
 NewsWindowTag = Literal["PRE_OPEN", "INTRADAY", "AFTER_CLOSE"]
 
@@ -252,11 +262,16 @@ _NSE_UA = _BROWSER_UA  # alias for clarity
 
 
 def _fetch_feed_entries(feed_key: str, cfg: FeedConfig) -> list[dict]:
-    """Fetch and parse one RSS feed. Returns raw article dicts with feed metadata.
+    """Fetch and parse one RSS feed with per-feed 1h caching.
 
     NSE feeds require a browser-like User-Agent; all others use feedparser's default.
     On any error (connection reset, SSL, timeout, bad XML) returns [] and logs a warning.
     """
+    cache_key = f"rss_feed:{feed_key}"
+    cached = C_FEED._get(cache_key)
+    if cached is not None:
+        return cached
+
     try:
         ua = _NSE_UA if feed_key.startswith("nse_") else None
         feed = feedparser.parse(cfg.url, agent=ua) if ua else feedparser.parse(cfg.url)
@@ -265,8 +280,6 @@ def _fetch_feed_entries(feed_key: str, cfg: FeedConfig) -> list[dict]:
         return []
 
     if feed.bozo and feed.bozo_exception:
-        # bozo=True means the feed was malformed XML but feedparser still parsed what it could.
-        # Log at DEBUG — don't warn, because many real feeds have minor XML issues.
         logger.debug("Bozo feed [%s]: %s", feed_key, feed.bozo_exception)
 
     articles = []
@@ -285,21 +298,179 @@ def _fetch_feed_entries(feed_key: str, cfg: FeedConfig) -> list[dict]:
             "agent_tags":   cfg.agents,
             "priority":     cfg.priority,
         })
+    if articles:
+        C_FEED._set(cache_key, articles)
     return articles
 
 
+def _generate_company_aliases(ticker: str, company_name: str) -> list[str]:
+    """
+    Build normalized aliases for any NSE company name (e.g.
+    'Apollo Tyres Limited' -> ['Apollo Tyres'],
+    'Balkrishna Industries Limited' -> ['Balkrishna Industries']).
+    """
+    aliases: list[str] = []
+    seen: set[str] = set()
+
+    def _add(val: str) -> None:
+        clean = val.strip(" ,.-")
+        low = clean.lower()
+        if clean and len(clean) >= 3 and low not in seen and low != ticker.lower():
+            seen.add(low)
+            aliases.append(clean)
+
+    for manual in _TICKER_ALIASES.get(ticker.upper(), []):
+        _add(manual)
+
+    if company_name:
+        _add(company_name)
+        cur = company_name.strip()
+        for _ in range(3):
+            stripped = _LEGAL_SUFFIX_RE.sub("", cur).strip(" ,.-")
+            if stripped == cur or not stripped:
+                break
+            _add(stripped)
+            cur = stripped
+        # Also add variant without trailing generic industry word if >= 2 words remain
+        base_words = cur.split()
+        if len(base_words) >= 2:
+            shorter = _SECONDARY_SUFFIX_RE.sub("", cur).strip(" ,.-")
+            if shorter and shorter != cur and len(shorter) >= 4:
+                _add(shorter)
+    return aliases
+
+
+def _term_in_text(term: str, text_lower: str) -> bool:
+    t = term.strip().lower()
+    if not t:
+        return False
+    # Use word-boundary regex for short symbols/aliases to prevent false positives
+    # (e.g. 'LT' inside 'result', 'OIL' inside 'boiled', 'ITC' inside 'switch').
+    if len(t) <= 4 and re.fullmatch(r"[a-z0-9&]+", t):
+        return bool(re.search(rf"(?<![a-z0-9]){re.escape(t)}(?![a-z0-9])", text_lower))
+    return t in text_lower
+
+
 def _matches_ticker(article: dict, ticker: str, company_name: str) -> bool:
-    """Return True if the article mentions this ticker or company (case-insensitive)."""
+    """Return True if the article mentions this ticker, company name, or normalized alias."""
     text = f"{article.get('title', '')} {article.get('summary', '')}".lower()
 
-    if ticker.lower() in text:
+    if _term_in_text(ticker, text):
         return True
-    if company_name.lower() in text:
-        return True
-    for alias in _TICKER_ALIASES.get(ticker, []):
-        if alias.lower() in text:
+    for alias in _generate_company_aliases(ticker, company_name):
+        if _term_in_text(alias, text):
             return True
     return False
+
+
+def _fetch_google_news_fallback(
+    ticker: str,
+    company_name: str,
+    *,
+    cutoff: datetime,
+) -> list[dict]:
+    """
+    Fallback Google News RSS query for quiet/mid-cap NSE tickers when the 18 primary
+    feeds return 0 matches. Returns [] cleanly on any error.
+    """
+    from urllib.parse import quote_plus
+
+    aliases = _generate_company_aliases(ticker, company_name)
+    # Prefer a concise alias (e.g. "Apollo Tyres" over "Apollo Tyres Limited") for better recall
+    long_aliases = [a for a in aliases if len(a) >= 4]
+    display_name = min(long_aliases, key=len) if long_aliases else (company_name or ticker)
+    clean_query = f'"{display_name}" NSE stock'
+    url = f"https://news.google.com/rss/search?q={quote_plus(clean_query)}&hl=en-IN&gl=IN&ceid=IN:en"
+    cfg = FeedConfig(
+        url=url,
+        agents=["news_sentiment"],
+        priority="MEDIUM",
+        note="Google News RSS fallback for quiet NSE tickers",
+    )
+    try:
+        feed = feedparser.parse(cfg.url, agent=_BROWSER_UA)
+    except Exception as exc:
+        logger.debug("[news][%s] Google News fallback failed: %s", ticker, exc)
+        return []
+
+    matched: list[dict] = []
+    for entry in getattr(feed, "entries", []) or []:
+        pub = _parse_published(entry)
+        if pub is None:
+            continue
+        if pub.tzinfo is None:
+            pub = pub.replace(tzinfo=timezone.utc)
+        if pub < cutoff:
+            continue
+        art = {
+            "title": entry.get("title", "").strip(),
+            "url": entry.get("link", ""),
+            "source": "google_news_rss",
+            "published_at": pub,
+            "summary": _extract_summary(entry),
+            "feed_key": "google_news_rss",
+            "agent_tags": ["news_sentiment"],
+            "priority": "MEDIUM",
+        }
+        if _matches_ticker(art, ticker, company_name):
+            matched.append(art)
+    return matched
+
+
+def _reference_now(trade_date: str | None) -> datetime:
+    if trade_date:
+        try:
+            d = datetime.fromisoformat(trade_date[:10]).date()
+            end_ist = datetime(d.year, d.month, d.day, 23, 59, 59, tzinfo=IST)
+            return end_ist.astimezone(timezone.utc)
+        except ValueError:
+            pass
+    return datetime.now(tz=timezone.utc)
+
+
+def fetch_sector_news(
+    sector: str,
+    *,
+    hours_back: int = 72,
+    trade_date: str | None = None,
+    limit: int = 5,
+) -> list[dict]:
+    """
+    Fetch recent sector/macro headlines from the cached industry & economy RSS feeds
+    so FundamentalsAgent receives real sector context even when ticker-specific news is quiet.
+    """
+    sec_l = (sector or "").lower()
+    if any(k in sec_l for k in ("bank", "financ", "nbfc", "insur")):
+        feed_keys = ("et_industry_banking", "bs_finance", "et_economy")
+    elif any(k in sec_l for k in ("energy", "oil", "gas", "power", "petro")):
+        feed_keys = ("et_industry_energy", "et_economy", "bs_economy")
+    else:
+        feed_keys = ("et_markets", "et_economy", "bs_economy")
+
+    now_utc = _reference_now(trade_date)
+    cutoff = now_utc - timedelta(hours=hours_back)
+    articles: list[dict] = []
+    for fk in feed_keys:
+        cfg = ALL_FEEDS.get(fk)
+        if not cfg:
+            continue
+        for art in _fetch_feed_entries(fk, cfg):
+            pub = art["published_at"]
+            if pub.tzinfo is None:
+                pub = pub.replace(tzinfo=timezone.utc)
+            if cutoff <= pub <= now_utc:
+                articles.append(art)
+
+    deduped = deduplicate_articles(articles)
+    deduped.sort(key=lambda a: a["published_at"], reverse=True)
+    return [
+        {
+            **a,
+            "published_at": a["published_at"].isoformat()
+            if not isinstance(a["published_at"], str) else a["published_at"],
+        }
+        for a in deduped[:limit]
+    ]
 
 
 # ─── Public API ───────────────────────────────────────────────────────────────
@@ -308,24 +479,22 @@ def fetch_news_for_ticker(
     ticker: str,
     company_name: str,
     agent_name: str,
-    hours_back: int = 24,
+    hours_back: int = 72,
+    *,
+    trade_date: str | None = None,
+    use_google_fallback: bool = True,
 ) -> list[dict]:
     """
     Fetch and filter news articles for a given ticker, scoped to a specific agent.
 
     Steps:
-    1. Pull only feeds assigned to agent_name (via get_feeds_for_agent)
-    2. Filter to articles mentioning ticker symbol OR company_name
-    3. Drop articles older than hours_back
-    4. Deduplicate via cosine similarity (threshold 0.85)
-    5. Sort by published_at DESC, return top 8
-
-    Returns list of dicts:
-        {title, url, source, published_at, summary, feed_key, agent_tags}
-
-    Cached per (ticker, agent_name) in Redis with 1h TTL.
+    1. Pull only feeds assigned to agent_name (per-feed 1h cached)
+    2. Filter via ticker symbol, manual aliases, and normalized company-name aliases
+    3. Keep articles in [cutoff, ref_now] (default last 72h anchored to trade_date or now)
+    4. If 0 matches and `use_google_fallback=True`, query Google News RSS as fallback
+    5. Deduplicate (similarity threshold 0.85), attach `age_hours`, return top 8
     """
-    cache_key = f"news:{ticker}:{agent_name}:{hours_back}"
+    cache_key = f"news:{ticker}:{agent_name}:{hours_back}:{trade_date or 'now'}"
     cached = C._get(cache_key)
     if cached is not None:
         logger.debug("News cache hit: %s", cache_key)
@@ -336,7 +505,8 @@ def fetch_news_for_ticker(
         logger.warning("No feeds configured for agent '%s'", agent_name)
         return []
 
-    cutoff = datetime.now(tz=timezone.utc) - timedelta(hours=hours_back)
+    ref_now = _reference_now(trade_date)
+    cutoff = ref_now - timedelta(hours=hours_back)
 
     all_articles: list[dict] = []
     feed_stats: dict[str, int] = {}
@@ -347,27 +517,22 @@ def fetch_news_for_ticker(
             pub = article["published_at"]
             if pub.tzinfo is None:
                 pub = pub.replace(tzinfo=timezone.utc)
-            if pub >= cutoff and _matches_ticker(article, ticker, company_name):
+            if cutoff <= pub <= ref_now and _matches_ticker(article, ticker, company_name):
                 matched.append(article)
                 all_articles.append(article)
         feed_stats[feed_key] = len(matched)
-        if matched:
-            logger.debug(
-                "[news][%s] feed=%s fetched=%d matched=%d",
-                ticker, feed_key, len(entries), len(matched),
-            )
-        else:
-            logger.debug(
-                "[news][%s] feed=%s fetched=%d matched=0 (no relevant articles)",
-                ticker, feed_key, len(entries),
-            )
+
+    if not all_articles and use_google_fallback and agent_name == "news_sentiment":
+        fb_articles = _fetch_google_news_fallback(ticker, company_name, cutoff=cutoff)
+        if fb_articles:
+            all_articles.extend(fb_articles)
+            feed_stats["google_news_rss"] = len(fb_articles)
 
     pre_dedup = len(all_articles)
     deduped = deduplicate_articles(all_articles)
     deduped.sort(key=lambda a: a["published_at"], reverse=True)
     result = deduped[:8]
 
-    # Log feeds that had hits (non-zero matches)
     hit_feeds = [f"{k}={v}" for k, v in feed_stats.items() if v > 0]
     logger.info(
         "[news][%s] agent=%s feeds=%d raw=%d post_dedup=%d returned=%d | hits: %s",
@@ -375,20 +540,19 @@ def fetch_news_for_ticker(
         len(deduped), len(result),
         (", ".join(hit_feeds) if hit_feeds else "none"),
     )
-    if result:
-        for art in result:
-            pub_str = art["published_at"] if isinstance(art["published_at"], str) \
-                else art["published_at"].isoformat()
-            logger.debug(
-                "[news][%s]   [%s] %s (%s)",
-                ticker, art.get("source", "?"), art.get("title", "")[:120], pub_str[:16],
-            )
 
-    serialisable = [
-        {**a, "published_at": a["published_at"].isoformat()
-         if not isinstance(a["published_at"], str) else a["published_at"]}
-        for a in result
-    ]
+    serialisable: list[dict] = []
+    for a in result:
+        pub = a["published_at"]
+        if isinstance(pub, str):
+            pub_dt = datetime.fromisoformat(pub)
+            pub_iso = pub
+        else:
+            pub_dt = pub if pub.tzinfo is not None else pub.replace(tzinfo=timezone.utc)
+            pub_iso = pub_dt.isoformat()
+        age_hours = round(max(0.0, (ref_now - pub_dt).total_seconds() / 3600.0), 1)
+        serialisable.append({**a, "published_at": pub_iso, "age_hours": age_hours})
+
     C._set(cache_key, serialisable)
     return serialisable
 

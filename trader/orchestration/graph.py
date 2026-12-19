@@ -172,10 +172,17 @@ def fundamentals_node(state: dict) -> dict:
     macro_context = mdata.get("macro_context", {})
     known_fundamentals = mdata.get("known_fundamentals", {})
 
-    # Build sector context from news: concatenate titles of news items tagged for fundamentals
-    sector_context = "; ".join(
-        a.get("title", "") for a in state.get("news_articles", [])[:3]
-    ) or "No sector news available."
+    # Build sector context: prefer ticker news titles, else fall back to macro/sector RSS headlines
+    ticker_titles = [a.get("title", "") for a in state.get("news_articles", [])[:3] if a.get("title")]
+    if ticker_titles:
+        sector_context = "; ".join(ticker_titles)
+    else:
+        try:
+            from trader.ingestion.news import fetch_sector_news
+            sec_arts = fetch_sector_news(state.get("sector", ""), hours_back=72, limit=3)
+            sector_context = "; ".join(a.get("title", "") for a in sec_arts if a.get("title")) or "No sector news available."
+        except Exception:
+            sector_context = "No sector news available."
 
     output, usage, valid = fund_agent.run(
         ticker=ticker,
@@ -270,6 +277,7 @@ def _build_pm_node(ledger: "PaperTradingLedger", daily_cost_ref: list[float]):
 
         snapshot = state.get("portfolio_snapshot", {})
         pos = state.get("current_position", {})
+        mdata = state.get("market_data") or {}
 
         # Check circuit breakers before calling the LLM
         cb_status = ledger.check_circuit_breakers(
@@ -296,6 +304,8 @@ def _build_pm_node(ledger: "PaperTradingLedger", daily_cost_ref: list[float]):
             max_position_value=max_pos_value,
             is_restricted=state.get("is_restricted", False),
             lessons_context=state.get("lessons_context", ""),
+            close_price=float(mdata.get("close_price") or 0.0),
+            pct_change_1d=float(mdata.get("pct_change_1d") or 0.0),
         )
 
         # Enforce circuit breakers on the LLM's decision

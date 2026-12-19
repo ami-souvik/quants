@@ -51,6 +51,8 @@ class FundamentalsAgent(BaseAgent):
             debt_equity=known_fundamentals.get("debt_equity", "N/A"),
             revenue_growth_yoy=known_fundamentals.get("revenue_growth_yoy", "N/A"),
             promoter_holding_pct=known_fundamentals.get("promoter_holding_pct", "N/A"),
+            fundamentals_source=known_fundamentals.get("source", "unavailable"),
+            fundamentals_as_of=known_fundamentals.get("as_of_date", "N/A"),
         )
 
         logger.info(
