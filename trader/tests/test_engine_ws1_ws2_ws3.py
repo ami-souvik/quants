@@ -40,10 +40,12 @@ class TestPendingOrderOpenFills:
 
         tv = fill.fill_price * 10
         reg_cost = float(calculate_trade_cost(tv, TradeType.DELIVERY, "BUY").total)
-        slip = float(slippage_amount(tv, bps=3))
-        assert fill.total_cost_inr == pytest.approx(round(reg_cost + slip, 2), abs=0.05)
+        slip = float(slippage_amount(open_price * 10, bps=3))
+        assert fill.regulatory_cost_inr == pytest.approx(round(reg_cost, 2), abs=0.05)
+        assert fill.slippage_inr == pytest.approx(round(slip, 2), abs=0.05)
+        assert fill.total_cost_inr == pytest.approx(round(reg_cost, 2), abs=0.05)
 
-        expected_cash = round(1_000_000.0 - (fill.trade_value_inr + fill.total_cost_inr), 2)
+        expected_cash = round(1_000_000.0 - (fill.trade_value_inr + fill.regulatory_cost_inr), 2)
         assert ledger.cash_inr == expected_cash
         assert ledger.positions["TCS"].qty == 10
         assert ledger.positions["TCS"].status == "OPEN"

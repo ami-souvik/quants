@@ -88,6 +88,7 @@ def put_position(item: dict, instance_id: str | None = None) -> None:
     exit_price = float(item["exit_price"]) if item.get("exit_price") is not None else None
     realised_pnl_inr = float(item["realised_pnl_inr"]) if item.get("realised_pnl_inr") is not None else None
     r_multiple = float(item["r_multiple"]) if item.get("r_multiple") is not None else None
+    entry_cost_inr = float(item.get("entry_cost_inr") or 0.0)
     pos_id = item.get("id")
 
     params = (
@@ -95,7 +96,7 @@ def put_position(item: dict, instance_id: str | None = None) -> None:
         unrealized_pnl_inr, unrealized_pnl_pct, stop_loss_price, target_price,
         kill_conditions, entry_date, horizon_days, sector, is_closed,
         status, exit_reason, entry_fill_date, exit_date, exit_price,
-        realised_pnl_inr, r_multiple,
+        realised_pnl_inr, r_multiple, entry_cost_inr,
     )
 
     with _get_connection() as conn:
@@ -107,13 +108,13 @@ def put_position(item: dict, instance_id: str | None = None) -> None:
                     unrealized_pnl_inr, unrealized_pnl_pct, stop_loss_price, target_price,
                     kill_conditions, entry_date, horizon_days, sector, is_closed,
                     status, exit_reason, entry_fill_date, exit_date, exit_price,
-                    realised_pnl_inr, r_multiple, updated_at
+                    realised_pnl_inr, r_multiple, entry_cost_inr, updated_at
                 ) VALUES (
                     %s, %s, %s, %s, %s, %s, %s,
                     %s, %s, %s, %s,
                     %s::jsonb, %s, %s, %s, %s,
                     %s, %s, %s, %s, %s,
-                    %s, %s, NOW()
+                    %s, %s, %s, NOW()
                 )
                 ON CONFLICT (id) DO UPDATE SET
                     instance_id = EXCLUDED.instance_id,
@@ -138,6 +139,7 @@ def put_position(item: dict, instance_id: str | None = None) -> None:
                     exit_price = EXCLUDED.exit_price,
                     realised_pnl_inr = EXCLUDED.realised_pnl_inr,
                     r_multiple = EXCLUDED.r_multiple,
+                    entry_cost_inr = EXCLUDED.entry_cost_inr,
                     updated_at = NOW();
                 """
                 cur.execute(sql, (pos_id, *params))
@@ -166,6 +168,7 @@ def put_position(item: dict, instance_id: str | None = None) -> None:
                         exit_price = %s,
                         realised_pnl_inr = %s,
                         r_multiple = %s,
+                        entry_cost_inr = %s,
                         updated_at = NOW()
                     WHERE instance_id = %s AND ticker = %s AND status = 'OPEN';
                     """,
@@ -174,7 +177,7 @@ def put_position(item: dict, instance_id: str | None = None) -> None:
                         unrealized_pnl_inr, unrealized_pnl_pct, stop_loss_price, target_price,
                         kill_conditions, entry_date, horizon_days, sector, is_closed,
                         status, exit_reason, entry_fill_date, exit_date, exit_price,
-                        realised_pnl_inr, r_multiple, inst, ticker,
+                        realised_pnl_inr, r_multiple, entry_cost_inr, inst, ticker,
                     ),
                 )
                 if (cur.rowcount or 0) == 0:
@@ -185,13 +188,13 @@ def put_position(item: dict, instance_id: str | None = None) -> None:
                             unrealized_pnl_inr, unrealized_pnl_pct, stop_loss_price, target_price,
                             kill_conditions, entry_date, horizon_days, sector, is_closed,
                             status, exit_reason, entry_fill_date, exit_date, exit_price,
-                            realised_pnl_inr, r_multiple, updated_at
+                            realised_pnl_inr, r_multiple, entry_cost_inr, updated_at
                         ) VALUES (
                             %s, %s, %s, %s, %s, %s,
                             %s, %s, %s, %s,
                             %s::jsonb, %s, %s, %s, %s,
                             %s, %s, %s, %s, %s,
-                            %s, %s, NOW()
+                            %s, %s, %s, NOW()
                         );
                         """,
                         params,
@@ -203,13 +206,13 @@ def put_position(item: dict, instance_id: str | None = None) -> None:
                     unrealized_pnl_inr, unrealized_pnl_pct, stop_loss_price, target_price,
                     kill_conditions, entry_date, horizon_days, sector, is_closed,
                     status, exit_reason, entry_fill_date, exit_date, exit_price,
-                    realised_pnl_inr, r_multiple, updated_at
+                    realised_pnl_inr, r_multiple, entry_cost_inr, updated_at
                 ) VALUES (
                     %s, %s, %s, %s, %s, %s,
                     %s, %s, %s, %s,
                     %s::jsonb, %s, %s, %s, %s,
                     %s, %s, %s, %s, %s,
-                    %s, %s, NOW()
+                    %s, %s, %s, NOW()
                 )
                 ON CONFLICT (instance_id, ticker) WHERE status = 'OPEN' DO UPDATE SET
                     qty = EXCLUDED.qty,
@@ -232,6 +235,7 @@ def put_position(item: dict, instance_id: str | None = None) -> None:
                     exit_price = EXCLUDED.exit_price,
                     realised_pnl_inr = EXCLUDED.realised_pnl_inr,
                     r_multiple = EXCLUDED.r_multiple,
+                    entry_cost_inr = EXCLUDED.entry_cost_inr,
                     updated_at = NOW();
                 """
                 cur.execute(sql, params)
@@ -420,7 +424,7 @@ def get_all_trades(instance_id: str | None = None) -> list[dict]:
 
 # ─── NAV History ────────────────────────────────────────────────────────────
 
-def put_nav(item: dict) -> None:
+def put_nav(item: dict, instance_id: str | None = None) -> None:
     """Save daily portfolio NAV snapshot."""
     settings = get_settings()
     if settings.dry_run:
@@ -437,16 +441,20 @@ def put_nav(item: dict) -> None:
     nifty50_close = float(item.get("nifty50_close", 0.0))
     nifty50_daily_return_pct = float(item.get("nifty50_daily_return_pct", 0.0))
     total_llm_cost_usd_today = float(item.get("total_llm_cost_usd_today", 0.0))
+    peak_nav_raw = item.get("peak_nav_inr")
+    peak_nav_inr = float(peak_nav_raw) if peak_nav_raw is not None and float(peak_nav_raw) > 0 else nav_inr
+    inst = _inst(instance_id or item.get("instance_id"))
 
     sql = """
     INSERT INTO nav_history (
-        date, nav_inr, cash_inr, equity_value_inr, daily_return_pct,
+        instance_id, date, nav_inr, cash_inr, equity_value_inr, daily_return_pct,
         cumulative_return_pct, drawdown_pct, open_positions,
-        nifty50_close, nifty50_daily_return_pct, total_llm_cost_usd_today, created_at
+        nifty50_close, nifty50_daily_return_pct, total_llm_cost_usd_today, peak_nav_inr, created_at
     ) VALUES (
-        %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, NOW()
+        %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, NOW()
     )
     ON CONFLICT (date) DO UPDATE SET
+        instance_id = EXCLUDED.instance_id,
         nav_inr = EXCLUDED.nav_inr,
         cash_inr = EXCLUDED.cash_inr,
         equity_value_inr = EXCLUDED.equity_value_inr,
@@ -457,6 +465,7 @@ def put_nav(item: dict) -> None:
         nifty50_close = EXCLUDED.nifty50_close,
         nifty50_daily_return_pct = EXCLUDED.nifty50_daily_return_pct,
         total_llm_cost_usd_today = EXCLUDED.total_llm_cost_usd_today,
+        peak_nav_inr = EXCLUDED.peak_nav_inr,
         created_at = NOW();
     """
     with _get_connection() as conn:
@@ -464,9 +473,9 @@ def put_nav(item: dict) -> None:
             cur.execute(
                 sql,
                 (
-                    date_val, nav_inr, cash_inr, equity_value_inr, daily_return_pct,
+                    inst, date_val, nav_inr, cash_inr, equity_value_inr, daily_return_pct,
                     cumulative_return_pct, drawdown_pct, open_positions,
-                    nifty50_close, nifty50_daily_return_pct, total_llm_cost_usd_today,
+                    nifty50_close, nifty50_daily_return_pct, total_llm_cost_usd_today, peak_nav_inr,
                 )
             )
         conn.commit()

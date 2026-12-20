@@ -134,6 +134,22 @@ def compute_r_multiple(
     return round((exit_price - entry_price) / risk_per_share, 4)
 
 
+def compute_realised_pnl_inr(
+    entry_avg_price: float,
+    qty: int,
+    exit_price: float,
+    exit_cost_inr: float,
+    entry_cost_inr: float = 0.0,
+) -> float:
+    """
+    Canonical realised P&L formula (net of both entry and exit costs):
+      (exit_price * qty - exit_cost_inr) - (entry_avg_price * qty + entry_cost_inr)
+    """
+    gross_exit = exit_price * qty
+    gross_entry = entry_avg_price * qty
+    return round((gross_exit - exit_cost_inr) - (gross_entry + entry_cost_inr), 2)
+
+
 def execute_exit(
     ledger: PaperTradingLedger,
     pos: Position,
@@ -158,10 +174,14 @@ def execute_exit(
     if fill is None:
         return None
 
-    # Compute realised P&L net of exit costs (entry cost was already deducted from cash)
-    entry_val = pos.avg_price * fill.qty
-    exit_proceeds = fill.trade_value_inr - fill.total_cost_inr
-    realised_pnl = round(exit_proceeds - entry_val, 2)
+    # Canonical realised P&L net of BOTH entry and exit costs
+    realised_pnl = compute_realised_pnl_inr(
+        entry_avg_price=pos.avg_price,
+        qty=fill.qty,
+        exit_price=fill.fill_price,
+        exit_cost_inr=fill.total_cost_inr,
+        entry_cost_inr=pos.entry_cost_inr,
+    )
     r_mult = compute_r_multiple(pos.avg_price, fill.fill_price, pos.stop_loss_price)
 
     ledger.update_positions(

@@ -79,6 +79,7 @@ def run_exits_step(
             "exit_price": exit_fill.fill_price,
             "realised_pnl_inr": pos.realised_pnl_inr,
             "r_multiple": pos.r_multiple,
+            "entry_cost_inr": pos.entry_cost_inr,
         })
         # Remove closed position from in-memory dict so a later re-entry starts clean
         ledger.positions.pop(sym, None)

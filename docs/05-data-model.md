@@ -47,6 +47,7 @@ Every table is scoped by `instance_id` (default `'main'`).
 7. `supabase/migrations/007_weekly_review_diagnostics.sql` — `run_funnel`, `weekly_reports`, additive structured values/levels/cause on `gate_results` & `gate_evaluations`, and idempotency hash columns on `lessons` & `rule_proposals`.
 8. `supabase/migrations/008_deterministic_screen.sql` — `eod_bars`, `corporate_action_events`, `screen_results`, and nullable screen funnel columns on `run_funnel`.
 9. `supabase/migrations/009_positions_key_and_state_integrity.sql` — Surrogate `id` PK on `positions` and partial unique index on `(instance_id, ticker) WHERE status = 'OPEN'`.
+10. `supabase/migrations/010_nav_peak_and_entry_cost.sql` — Persisted `peak_nav_inr` on `nav_history` and `entry_cost_inr` on `positions`.
 
 ## Where in code
 - [schema.sql](file:///Users/macbookair/Documents/projects/quants/supabase/schema.sql)

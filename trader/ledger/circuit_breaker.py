@@ -77,7 +77,7 @@ def check_circuit_breakers(
         ticker:             The ticker being evaluated.
         ticker_sector:      The sector of the ticker.
         is_restricted:      True if the ticker is on NSE ASM/GSM/T2T.
-        drawdown_pct:       Current portfolio drawdown as a positive percentage (e.g., 11.2).
+        drawdown_pct:       Current portfolio drawdown as a zero or negative percentage (e.g., -11.2).
         nav_inr:            Current NAV in INR.
         positions:          All open positions; each has {qty, avg_price, current_price, sector}.
         daily_llm_cost_usd: Cumulative LLM spend today.
@@ -92,8 +92,8 @@ def check_circuit_breakers(
     if is_restricted:
         status.restricted_triggered = True
 
-    # 2. Portfolio drawdown
-    if drawdown_pct >= settings.circuit_breaker_drawdown * 100:
+    # 2. Portfolio drawdown (stored zero or negative; compare against positive limit)
+    if (-drawdown_pct) >= settings.circuit_breaker_drawdown * 100:
         status.drawdown_triggered = True
 
     # 3. Position concentration (only relevant for the ticker being evaluated)

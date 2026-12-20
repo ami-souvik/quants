@@ -60,6 +60,7 @@ class Position:
     exit_price: float | None = None
     realised_pnl_inr: float | None = None
     r_multiple: float | None = None
+    entry_cost_inr: float = 0.0
 
 
 @dataclass
@@ -67,16 +68,17 @@ class SimulatedFill:
     ticker: str
     side: str                 # "BUY" or "EXIT"
     qty: int
-    fill_price: float         # close price ± slippage
+    fill_price: float         # execution price including slippage
     trade_value_inr: float
     regulatory_cost_inr: float
-    slippage_inr: float
-    total_cost_inr: float     # regulatory + slippage
-    cost_bps: float           # total / trade_value × 10000
+    slippage_inr: float       # reporting only (already reflected in fill_price)
+    total_cost_inr: float     # regulatory charges ONLY (excludes slippage to avoid double-counting)
+    cost_bps: float           # regulatory_cost / trade_value × 10000
     product_type: str         # always "CNC" in Phase 1
     trade_id: str
     trade_date: str           # "yyyy-mm-dd"
     reason: str = "ENTRY"     # "ENTRY" | "STOP_HIT" | "TARGET_HIT" | "TIME_EXIT" | "RESTRICTED"
+    slippage_bps: float = 3.0
 
     def as_dict(self) -> dict:
         return {
@@ -87,6 +89,7 @@ class SimulatedFill:
             "trade_value_inr": self.trade_value_inr,
             "regulatory_cost_inr": self.regulatory_cost_inr,
             "slippage_inr": self.slippage_inr,
+            "slippage_bps": self.slippage_bps,
             "total_cost_inr": self.total_cost_inr,
             "cost_bps": self.cost_bps,
             "product_type": self.product_type,
@@ -104,7 +107,7 @@ class NAVSnapshot:
     open_positions: int
     daily_return_pct: float
     cumulative_return_pct: float
-    drawdown_pct: float           # positive value; 0 = no drawdown
+    drawdown_pct: float           # zero or negative value; 0 = at peak
     peak_nav_inr: float
 
     def as_dict(self) -> dict:
@@ -210,10 +213,14 @@ class PaperTradingLedger:
                 exit_price=float(item["exit_price"]) if item.get("exit_price") is not None else None,
                 realised_pnl_inr=float(item["realised_pnl_inr"]) if item.get("realised_pnl_inr") is not None else None,
                 r_multiple=float(item["r_multiple"]) if item.get("r_multiple") is not None else None,
+                entry_cost_inr=float(item.get("entry_cost_inr") or 0.0),
             )
 
         cash = float(nav_item.get("cash_inr", settings.initial_capital_inr))
-        peak = float(nav_item.get("peak_nav_inr", nav_item.get("nav_inr", settings.initial_capital_inr)))
+        peak_raw = nav_item.get("peak_nav_inr")
+        peak = float(peak_raw) if peak_raw is not None and float(peak_raw) > 0 else float(
+            nav_item.get("nav_inr", settings.initial_capital_inr)
+        )
 
         return cls(
             cash_inr=cash,
@@ -380,13 +387,17 @@ class PaperTradingLedger:
             fill_price = close_price * (1 - slippage_bps / 10_000)
             qty = pos.qty
 
-        trade_value = fill_price * qty
-        slippage_inr = float(slippage_amount(trade_value, bps=slippage_bps))
+        # Round execution price first so trade_value == fill_price * qty to the paisa
+        fill_price_r = round(fill_price, 2)
+        trade_value = round(fill_price_r * qty, 2)
+        # Reporting-only slippage measure vs un-slipped reference price; already baked into fill_price
+        slippage_inr = float(slippage_amount(close_price * qty, bps=slippage_bps))
 
         side = "BUY" if decision == "BUY" else "SELL"
         cost_breakdown = calculate_trade_cost(trade_value, TradeType.DELIVERY, side)
         regulatory_cost = float(cost_breakdown.total)
-        total_cost = regulatory_cost + slippage_inr
+        # Cash cost excludes slippage so slippage is never double-counted (it is already in fill_price)
+        total_cost = regulatory_cost
         cost_bps = (total_cost / trade_value * 10_000) if trade_value > 0 else 0.0
 
         inst = instance_id or self._settings.instance_id
@@ -399,8 +410,8 @@ class PaperTradingLedger:
             ticker=ticker,
             side=side,
             qty=qty,
-            fill_price=round(fill_price, 2),
-            trade_value_inr=round(trade_value, 2),
+            fill_price=fill_price_r,
+            trade_value_inr=trade_value,
             regulatory_cost_inr=round(regulatory_cost, 2),
             slippage_inr=round(slippage_inr, 2),
             total_cost_inr=round(total_cost, 2),
@@ -409,6 +420,7 @@ class PaperTradingLedger:
             trade_id=trade_id,
             trade_date=trade_dt,
             reason=fill_reason,
+            slippage_bps=float(slippage_bps),
         )
 
         logger.info(
@@ -466,11 +478,12 @@ class PaperTradingLedger:
                 return
 
             if existing and existing.qty > 0:
-                # Add to existing position (weighted avg price)
+                # Add to existing position (weighted avg price + accumulated entry cost)
                 total_qty = existing.qty + fill.qty
                 new_avg = (existing.avg_price * existing.qty + fill.fill_price * fill.qty) / total_qty
                 existing.qty = total_qty
                 existing.avg_price = round(new_avg, 2)
+                existing.entry_cost_inr = round(existing.entry_cost_inr + fill.total_cost_inr, 2)
             else:
                 sector = sector_override or get_ticker_meta(ticker).sector
                 self.positions[ticker] = Position(
@@ -487,6 +500,7 @@ class PaperTradingLedger:
                     horizon_days=horizon_days,
                     current_price=fill.fill_price,
                     status="OPEN",
+                    entry_cost_inr=round(fill.total_cost_inr, 2),
                 )
 
             self.wallet.debit(
@@ -620,11 +634,17 @@ class PaperTradingLedger:
     # ── Position serialisation for DynamoDB ───────────────────────────────────
 
     def open_positions_as_dicts(self) -> list[dict]:
-        """Return all open positions as a list of dicts for DynamoDB persistence."""
+        """Return all open positions as a list of dicts for Postgres persistence."""
         result = []
         for ticker, pos in self.positions.items():
             if pos.qty == 0:
                 continue
+            cur_price = pos.current_price if pos.current_price > 0 else pos.avg_price
+            unr_inr = round((cur_price - pos.avg_price) * pos.qty, 2)
+            unr_pct = (
+                round(((cur_price - pos.avg_price) / pos.avg_price) * 100.0, 4)
+                if pos.avg_price > 0 else 0.0
+            )
             result.append({
                 "ticker": ticker,
                 "sector": pos.sector,
@@ -636,7 +656,9 @@ class PaperTradingLedger:
                 "target_price": pos.target_price,
                 "kill_conditions": pos.kill_conditions,
                 "horizon_days": pos.horizon_days,
-                "current_price": pos.current_price,
+                "current_price": cur_price,
+                "unrealized_pnl_inr": unr_inr,
+                "unrealized_pnl_pct": unr_pct,
                 "status": pos.status,
                 "exit_reason": pos.exit_reason,
                 "entry_fill_date": pos.entry_fill_date,
@@ -644,6 +666,7 @@ class PaperTradingLedger:
                 "exit_price": pos.exit_price,
                 "realised_pnl_inr": pos.realised_pnl_inr,
                 "r_multiple": pos.r_multiple,
+                "entry_cost_inr": pos.entry_cost_inr,
             })
         return result
 
@@ -658,11 +681,11 @@ class PaperTradingLedger:
         return self.cash_inr + equity
 
     def _drawdown_pct(self, current_nav: float) -> float:
-        """Return drawdown as a positive percentage (e.g., 11.2 for 11.2% drawdown)."""
-        if self.peak_nav_inr <= 0:
+        """Return drawdown as zero or negative percentage (e.g., -11.2 for 11.2% drawdown)."""
+        if self.peak_nav_inr <= 0 or current_nav >= self.peak_nav_inr:
             return 0.0
-        drawdown = (self.peak_nav_inr - current_nav) / self.peak_nav_inr * 100
-        return max(0.0, round(drawdown, 4))
+        drawdown = (current_nav - self.peak_nav_inr) / self.peak_nav_inr * 100
+        return min(0.0, round(drawdown, 4))
 
     def _update_current_prices(self, prices: dict[str, float]) -> None:
         for ticker, pos in self.positions.items():

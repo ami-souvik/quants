@@ -228,13 +228,13 @@ class TestNAVCalculation:
         snap = ledger.calculate_nav({})
         assert snap.drawdown_pct == pytest.approx(0.0)
 
-    def test_drawdown_positive_after_loss(self):
-        """Drawdown is positive when NAV < peak."""
+    def test_drawdown_negative_after_loss(self):
+        """Drawdown is zero or negative when NAV < peak (single convention)."""
         ledger = _fresh_ledger()
         ledger.peak_nav_inr = _INITIAL_CAPITAL  # peak = initial
         ledger.cash_inr = _INITIAL_CAPITAL * 0.90  # simulate 10% loss
         snap = ledger.calculate_nav({})
-        assert snap.drawdown_pct == pytest.approx(10.0, abs=0.1)
+        assert snap.drawdown_pct == pytest.approx(-10.0, abs=0.1)
 
 
 # ── simulate_fill ─────────────────────────────────────────────────────────────
@@ -275,14 +275,14 @@ class TestSimulateFill:
         fill = ledger.simulate_fill("RELIANCE", "EXIT", 0, 2500.0)
         assert fill is None
 
-    def test_fill_cost_includes_regulatory_and_slippage(self):
-        """Total cost = regulatory charges + slippage INR."""
+    def test_fill_cost_excludes_slippage_from_cash_total(self):
+        """Total cash cost = regulatory charges only; slippage is recorded for reporting and baked into fill_price."""
         ledger = _fresh_ledger()
         fill = ledger.simulate_fill("RELIANCE", "BUY", 10, 2500.0)
         assert fill is not None
-        assert fill.total_cost_inr == pytest.approx(
-            fill.regulatory_cost_inr + fill.slippage_inr, abs=0.01
-        )
+        assert fill.total_cost_inr == pytest.approx(fill.regulatory_cost_inr, abs=0.01)
+        assert fill.slippage_inr > 0
+        assert fill.slippage_bps == 3.0
 
 
 # ── circuit_breakers ──────────────────────────────────────────────────────────
@@ -305,7 +305,7 @@ class TestCircuitBreakers:
                 ticker="RELIANCE",
                 ticker_sector="Energy",
                 is_restricted=False,
-                drawdown_pct=10.5,       # ≥10%
+                drawdown_pct=-10.5,       # <= -10%
                 nav_inr=1_000_000.0,
                 positions={},
                 daily_llm_cost_usd=0.0,
@@ -320,7 +320,7 @@ class TestCircuitBreakers:
                 ticker="RELIANCE",
                 ticker_sector="Energy",
                 is_restricted=False,
-                drawdown_pct=9.9,
+                drawdown_pct=-9.9,
                 nav_inr=1_000_000.0,
                 positions={},
                 daily_llm_cost_usd=0.0,

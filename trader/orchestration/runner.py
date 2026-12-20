@@ -417,6 +417,7 @@ def _persist_open_positions(ledger: PaperTradingLedger, date_str: str) -> None:
             "current_price": pos_dict.get("current_price", pos_dict["avg_price"]),
             "unrealized_pnl_inr": pos_dict.get("unrealized_pnl_inr", 0.0),
             "unrealized_pnl_pct": pos_dict.get("unrealized_pnl_pct", 0.0),
+            "entry_cost_inr": pos_dict.get("entry_cost_inr", 0.0),
         }
         try:
             postgres.put_position(item)
@@ -1121,20 +1122,29 @@ def _persist_precomputed_metrics(trade_date_str: str, settings) -> None:
         daily_returns = [_to_float(n.get("daily_return_pct", 0)) / 100 for n in nav_history]
         nav_series = [_to_float(n.get("nav_inr", settings.initial_capital_inr)) for n in nav_history]
 
+        from trader.ledger.exits import compute_realised_pnl_inr
         trades = postgres.get_all_trades()
-        buy_values: dict[str, list[float]] = defaultdict(list)
+        buy_lots: dict[str, list[tuple[float, int, float]]] = defaultdict(list)
         trade_pnls: list[float] = []
         for t in trades:
-            sym = t.get("ticker", "")
+            sym = str(t.get("ticker", "")).upper()
             side = t.get("side", "")
             fill_price = _to_float(t.get("price") or t.get("fill_price", 0))
             qty = int(_to_float(t.get("qty", 0)))
             cost_inr = _to_float(t.get("cost_inr") or t.get("simulated_cost_inr", 0))
-            if side == "BUY":
-                buy_values[sym].append(fill_price * qty + cost_inr)
-            elif side in ("EXIT", "SELL") and buy_values[sym]:
-                entry_val = buy_values[sym].pop(0)
-                trade_pnls.append(fill_price * qty - cost_inr - entry_val)
+            if side == "BUY" and qty > 0:
+                buy_lots[sym].append((fill_price, qty, cost_inr))
+            elif side in ("EXIT", "SELL") and buy_lots[sym]:
+                entry_price, entry_qty, entry_cost = buy_lots[sym].pop(0)
+                trade_pnls.append(
+                    compute_realised_pnl_inr(
+                        entry_avg_price=entry_price,
+                        qty=min(qty, entry_qty) if qty > 0 else entry_qty,
+                        exit_price=fill_price,
+                        exit_cost_inr=cost_inr,
+                        entry_cost_inr=entry_cost,
+                    )
+                )
 
         all_decisions: list[dict] = []
         for nav in nav_history:

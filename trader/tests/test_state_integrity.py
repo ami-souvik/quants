@@ -196,3 +196,92 @@ class TestW4PendingOrderGuardsAndCancel:
         assert "WHERE instance_id = %s AND status = 'QUEUED'" in sql
         assert params == ("CANCELLED · autopilot disabled", "main")
         assert len(rows) == 1
+
+
+class TestW5ToW8AccountingCorrectness:
+    def test_w5_no_slippage_double_count_worked_example(self):
+        """
+        Worked example: BUY 100 @ ₹1,000 open.
+        - fill_price = 1000 * 1.0003 = ₹1,000.30 (slippage baked in = ₹30.00)
+        - trade_value = ₹100,030.00
+        - regulatory_cost (CNC BUY) = STT 100.03 + txn 2.9709 + SEBI 0.1000 + stamp 15.00 + GST 0.55 = ₹118.65
+        - total_cost_inr MUST equal ₹118.65 (NOT ₹148.65)
+        - cash after BUY = 1,000,000 - 100,030.00 - 118.65 = ₹899,851.35
+        """
+        ledger = PaperTradingLedger.from_scratch("2026-06-02")
+        fill, reason = ledger.fill_pending_order(
+            {"id": 1, "symbol": "TCS", "qty": 100, "entry_high": 1005.0, "stop": 950.0, "target1": 1120.0},
+            open_price=1000.0,
+            trade_date="2026-06-02",
+        )
+        assert reason is None and fill is not None
+        assert fill.fill_price == 1000.30
+        assert fill.trade_value_inr == 100_030.00
+        assert fill.slippage_inr == 30.00
+        assert fill.total_cost_inr == fill.regulatory_cost_inr
+        assert ledger.cash_inr == round(1_000_000.0 - fill.trade_value_inr - fill.regulatory_cost_inr, 2)
+        # Double-counting would have deducted an extra ₹30.00
+        assert ledger.cash_inr - (1_000_000.0 - fill.trade_value_inr - fill.regulatory_cost_inr - fill.slippage_inr) == 30.00
+
+    def test_w6_drawdown_negative_and_peak_nav_persisted(self):
+        from trader.review.portfolio import analyze_performance
+
+        ledger = PaperTradingLedger.from_snapshot(
+            nav_item={"cash_inr": 900_000.0, "nav_inr": 900_000.0, "peak_nav_inr": 1_050_000.0},
+            position_items=[],
+            trade_date="2026-06-03",
+        )
+        snap = ledger.calculate_nav({})
+        assert snap.peak_nav_inr == 1_050_000.0
+        assert snap.drawdown_pct == round((900_000.0 - 1_050_000.0) / 1_050_000.0 * 100, 4)
+        assert snap.drawdown_pct < 0
+        cb = ledger.check_circuit_breakers("TCS", False, 0.0)
+        assert cb.drawdown_triggered is True
+
+        perf = analyze_performance(
+            nav_history=[
+                {"date": "2026-06-01", "nav_inr": 1_050_000.0, "cash_inr": 1_050_000.0, "drawdown_pct": 0.0},
+                {"date": "2026-06-02", "nav_inr": 945_000.0, "cash_inr": 945_000.0, "drawdown_pct": -10.0},
+                {"date": "2026-06-03", "nav_inr": 980_000.0, "cash_inr": 980_000.0, "drawdown_pct": -6.6667},
+            ],
+            capital_inr=1_000_000.0,
+        )
+        assert perf["max_drawdown_pct"] == -10.0
+
+    def test_w7_unrealized_pnl_computed_in_open_positions_as_dicts(self):
+        ledger = PaperTradingLedger.from_scratch("2026-06-02")
+        ledger.positions["TCS"] = Position(
+            ticker="TCS", sector="IT", qty=10, avg_price=3000.0,
+            entry_date="2026-06-01", days_held=1, stop_loss_price=2900.0,
+            target_price=3300.0, current_price=3150.0,
+        )
+        rows = ledger.open_positions_as_dicts()
+        assert len(rows) == 1
+        assert rows[0]["unrealized_pnl_inr"] == 1500.0
+        assert rows[0]["unrealized_pnl_pct"] == 5.0
+
+    def test_w8_canonical_realised_pnl_matches_cash_delta(self):
+        from trader.ledger.exits import compute_realised_pnl_inr
+
+        ledger = PaperTradingLedger.from_scratch("2026-06-02")
+        start_cash = ledger.cash_inr
+        buy_fill, _ = ledger.fill_pending_order(
+            {"id": 7, "symbol": "INFY", "qty": 50, "entry_high": 1520.0, "stop": 1440.0, "target1": 1650.0},
+            open_price=1500.0,
+            trade_date="2026-06-02",
+        )
+        pos = ledger.positions["INFY"]
+        assert pos.entry_cost_inr == buy_fill.total_cost_inr
+        exit_fill = execute_exit(ledger, pos, ExitTrigger(
+            ticker="INFY", exit_date="2026-06-05", exit_price=1650.0, reason="TARGET_HIT", days_held=3,
+        ))
+        expected = compute_realised_pnl_inr(
+            entry_avg_price=pos.avg_price,
+            qty=50,
+            exit_price=exit_fill.fill_price,
+            exit_cost_inr=exit_fill.total_cost_inr,
+            entry_cost_inr=buy_fill.total_cost_inr,
+        )
+        assert pos.realised_pnl_inr == expected
+        assert round(ledger.cash_inr - start_cash, 2) == expected
+
