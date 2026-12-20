@@ -10,9 +10,9 @@ Read `docs/README.md` first before making changes.
 - **Dashboard design**: Use `@polaris-frame/ui` (`AdminShell`) and Tailwind v4 tokens in `dashboard/app/globals.css`. Add no UI libraries.
 
 ## Repo Map
-- `trader/daily_run.py` — Post-close job entry point (16:30 IST Mon–Fri)
-- `trader/pre_market.py` — Pre-market Slack digest (08:30 IST Mon–Fri)
-- `trader/weekly_review.py` — Weekly review job (10:00 IST Sat)
+- `trader/daily_run.py` — Post-close job entry point (18:15 IST Mon–Fri)
+- `trader/pre_market.py` — Pre-market Slack digest (08:23 IST Mon–Fri)
+- `trader/weekly_review.py` — Weekly review job (10:13 IST Sat)
 - `trader/orchestration/` — `runner.py`, `graph.py` (research only), `steps/` (Steps 0–6)
 - `trader/ledger/` — `paper_trade.py` (`fill_pending_order`), `exits.py`, `cost_model.py`, `circuit_breaker.py`
 - `trader/levels/`, `trader/autopilot/`, `trader/discovery/`, `trader/alerts/`, `trader/review/`
@@ -34,5 +34,5 @@ cd dashboard && npm run type-check && npm run lint && npm run build
 
 ## Conventions
 - `simulate_fill` is quarantined to `fill_pending_order`, `execute_exit`, and tests — never call it from `orchestration/`.
-- Every query and write filters by `INSTANCE_ID` (default `'main'`).
+- Every query and write filters by `INSTANCE_ID` (default `'main'`; enforced via migrations `009`–`011`).
 - Use `IS_MOCK=true` for offline end-to-end testing (see `docs/MOCK_E2E_GUIDE.md`).

@@ -12,12 +12,12 @@ The system runs on a three-job serverless schedule (GitHub Actions + Supabase Po
 
 | Job | Schedule (IST) | Entry Point | Purpose |
 | --- | --- | --- | --- |
-| **Post-Close Pipeline** | 16:30 Mon–Fri (`0 11 * * 1-5` UTC) | `python -m trader.daily_run` | Settles yesterday's queued orders at today's open, checks exits, marks NAV, scans & researches tomorrow's candidates |
-| **Pre-Market Digest** | 08:30 Mon–Fri (`0 3 * * 1-5` UTC) | `python -m trader.pre_market` | Sends Slack summary of queued orders & today's watchlist (makes no trading decisions) |
-| **Weekly Review** | 10:00 Sat (`30 4 * * 6` UTC) | `python -m trader.weekly_review` | Computes closed-trade stats vs Nifty 50, writes advisory lessons, and proposes whitelisted rule tweaks |
+| **Post-Close Pipeline** | 18:15 Mon–Fri (`45 12 * * 1-5` UTC) | `python -m trader.daily_run` | Settles yesterday's queued orders at today's open, checks exits, marks NAV, scans & researches tomorrow's candidates |
+| **Pre-Market Digest** | 08:23 Mon–Fri (`53 2 * * 1-5` UTC) | `python -m trader.pre_market` | Sends Slack summary of queued orders & today's watchlist (makes no trading decisions) |
+| **Weekly Review** | 10:13 Sat (`43 4 * * 6` UTC) | `python -m trader.weekly_review` | Computes closed-trade stats vs Nifty 50, writes advisory lessons, and proposes whitelisted rule tweaks |
 | **Watchdog** | 18:00 Mon–Fri (`30 12 * * 1-5` UTC) | Vercel Cron `/api/cron/watchdog` | Alerts Slack if a trading day's post-close run is missing |
 
-### Inside the 16:30 IST Post-Close Run (Steps 0–6)
+### Inside the 18:15 IST Post-Close Run (Steps 0–6)
 
 **Only Step 4 uses language models.** Everything involving money, prices, sizing, fills, exits, gate rules, wallet balances, and alerts is deterministic Python.
 

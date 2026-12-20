@@ -70,8 +70,10 @@ export async function getHealth(): Promise<HealthResponse> {
   }>(
     `SELECT date::text, drawdown_pct, total_llm_cost_usd_today, created_at
      FROM nav_history
+     WHERE instance_id = $1
      ORDER BY date DESC
-     LIMIT 1`
+     LIMIT 1`,
+    [INSTANCE_ID]
   );
 
   const latest = rows[0];
@@ -100,7 +102,8 @@ export async function getHealth(): Promise<HealthResponse> {
   if (!isMock) {
     try {
       const repRes = await pool.query<{ is_mock: string | null }>(
-        `SELECT macro->>'is_mock' AS is_mock FROM daily_reports ORDER BY run_date DESC LIMIT 1`
+        `SELECT macro->>'is_mock' AS is_mock FROM daily_reports WHERE instance_id = $1 ORDER BY run_date DESC LIMIT 1`,
+        [INSTANCE_ID]
       );
       if (repRes.rows[0]?.is_mock === "true") {
         isMock = true;
@@ -132,8 +135,10 @@ export async function getPositions(): Promise<PositionsResponse> {
     }>(
       `SELECT cash_inr, equity_value_inr
        FROM nav_history
+       WHERE instance_id = $1
        ORDER BY date DESC
-       LIMIT 1`
+       LIMIT 1`,
+      [INSTANCE_ID]
     ),
     pool.query<{
       ticker: string;
@@ -205,8 +210,10 @@ export async function getMetricsSummary(): Promise<MetricsSummaryResponse> {
     }>(
       `SELECT nav_inr, daily_return_pct, cumulative_return_pct, drawdown_pct, total_llm_cost_usd_today
        FROM nav_history
+       WHERE instance_id = $1
        ORDER BY date DESC
-       LIMIT 1`
+       LIMIT 1`,
+      [INSTANCE_ID]
     ),
     pool.query<{
       initial_capital_inr: string | number;
@@ -226,8 +233,10 @@ export async function getMetricsSummary(): Promise<MetricsSummaryResponse> {
               current_drawdown_pct, win_rate, profit_factor, avg_win_loss_ratio,
               total_trades, total_llm_cost_usd, days_running, benchmark_comparison
        FROM portfolio_metrics
+       WHERE instance_id = $1
        ORDER BY run_date DESC
-       LIMIT 1`
+       LIMIT 1`,
+      [INSTANCE_ID]
     ),
   ]);
 
@@ -296,8 +305,8 @@ export async function getDailyNav(
 ): Promise<DailyNavResponse> {
   assertDatabaseUrl();
   const pool = getPool();
-  const clauses: string[] = [];
-  const params: string[] = [];
+  const params: string[] = [INSTANCE_ID];
+  const clauses: string[] = [`instance_id = $1`];
   if (fromDate) {
     params.push(fromDate);
     clauses.push(`date >= $${params.length}::date`);
@@ -306,7 +315,7 @@ export async function getDailyNav(
     params.push(toDate);
     clauses.push(`date <= $${params.length}::date`);
   }
-  const where = clauses.length > 0 ? `WHERE ${clauses.join(" AND ")}` : "";
+  const where = `WHERE ${clauses.join(" AND ")}`;
 
   const { rows } = await pool.query<{
     date: string;
@@ -359,8 +368,10 @@ export async function getAnalytics(): Promise<PerformanceAnalyticsResponse> {
     `SELECT sharpe, sortino, max_drawdown_pct, win_rate, profit_factor,
             days_running, agent_hit_rates, agent_cost_breakdown, benchmark_comparison
      FROM portfolio_metrics
+     WHERE instance_id = $1
      ORDER BY run_date DESC
-     LIMIT 1`
+     LIMIT 1`,
+    [INSTANCE_ID]
   );
 
   const pm = rows[0];
@@ -466,9 +477,9 @@ export async function getDecisions(dateStr: string): Promise<DecisionsResponse> 
     }>(
       `SELECT ticker, agent, decision_data
        FROM decisions
-       WHERE date = $1::date
+       WHERE instance_id = $1 AND date = $2::date
        ORDER BY ticker ASC, agent ASC`,
-      [dateStr]
+      [INSTANCE_ID, dateStr]
     ),
     pool.query<{
       ticker: string;
@@ -482,8 +493,8 @@ export async function getDecisions(dateStr: string): Promise<DecisionsResponse> 
     }>(
       `SELECT ticker, side, qty, price, trade_value_inr, cost_inr, cost_bps, slippage_bps
        FROM trades
-       WHERE date = $1::date`,
-      [dateStr]
+       WHERE instance_id = $1 AND date = $2::date`,
+      [INSTANCE_ID, dateStr]
     ),
   ]);
 
@@ -561,9 +572,9 @@ export async function getLogSessions(
   }>(
     `SELECT run_datetime, total_lines, error_count, warning_count, created_at
      FROM daily_logs
-     WHERE date = $1::date
+     WHERE instance_id = $1 AND date = $2::date
      ORDER BY created_at DESC`,
-    [dateStr]
+    [INSTANCE_ID, dateStr]
   );
 
   const sessions: LogSession[] = rows.map((r) => ({
@@ -605,9 +616,9 @@ export async function getLogSessionDetail(
   }>(
     `SELECT run_datetime, lines, total_lines, error_count, warning_count
      FROM daily_logs
-     WHERE run_datetime = $1
+     WHERE instance_id = $1 AND run_datetime = $2
      LIMIT 1`,
-    [runDatetime]
+    [INSTANCE_ID, runDatetime]
   );
 
   const row = rows[0];
@@ -652,9 +663,9 @@ export async function getDailyReport(
     `SELECT run_date::text, started_at, completed_at, duration_seconds,
             macro, summary, run_errors, tickers
      FROM daily_reports
-     WHERE run_date = $1::date
+     WHERE instance_id = $1 AND run_date = $2::date
      LIMIT 1`,
-    [dateStr]
+    [INSTANCE_ID, dateStr]
   );
 
   const row = rows[0];

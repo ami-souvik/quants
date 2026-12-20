@@ -2,9 +2,10 @@
 -- Supabase / PostgreSQL Schema for NSE Agentic Paper Trader & Better Auth
 -- ==============================================================================
 
--- 1. POSITIONS (Current open and closed paper trading positions)
+-- 1. POSITIONS (Current open and closed paper trading positions; updated through migration 011)
 CREATE TABLE IF NOT EXISTS positions (
-    ticker TEXT PRIMARY KEY,
+    id BIGSERIAL PRIMARY KEY,
+    ticker TEXT NOT NULL,
     qty INTEGER NOT NULL DEFAULT 0,
     avg_price NUMERIC(12, 4) NOT NULL DEFAULT 0,
     days_held INTEGER NOT NULL DEFAULT 0,
@@ -25,9 +26,13 @@ CREATE TABLE IF NOT EXISTS positions (
     exit_price NUMERIC(12, 4),
     realised_pnl_inr NUMERIC(14, 4),
     r_multiple NUMERIC(8, 4),
+    entry_cost_inr NUMERIC(12, 4) NOT NULL DEFAULT 0,
     instance_id TEXT NOT NULL DEFAULT 'main',
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+CREATE INDEX IF NOT EXISTS idx_positions_instance ON positions(instance_id);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_positions_open_unique
+    ON positions(instance_id, ticker) WHERE status = 'OPEN';
 
 -- 2. DECISIONS (Per-agent debate and trade signals for each ticker & date)
 CREATE TABLE IF NOT EXISTS decisions (
@@ -39,10 +44,11 @@ CREATE TABLE IF NOT EXISTS decisions (
     decision_data JSONB NOT NULL DEFAULT '{}'::jsonb,
     instance_id TEXT NOT NULL DEFAULT 'main',
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    CONSTRAINT unique_date_ticker_agent UNIQUE (date, ticker, agent)
+    CONSTRAINT unique_date_ticker_agent UNIQUE (instance_id, date, ticker, agent)
 );
 CREATE INDEX IF NOT EXISTS idx_decisions_date ON decisions(date);
 CREATE INDEX IF NOT EXISTS idx_decisions_ticker ON decisions(ticker);
+CREATE INDEX IF NOT EXISTS idx_decisions_instance ON decisions(instance_id);
 
 -- 3. TRADES (Simulated fills, slippage, and brokerage cost breakdown)
 CREATE TABLE IF NOT EXISTS trades (
@@ -66,7 +72,7 @@ CREATE INDEX IF NOT EXISTS idx_trades_date ON trades(date);
 
 -- 4. NAV HISTORY (Daily portfolio NAV, cash, drawdown snapshots)
 CREATE TABLE IF NOT EXISTS nav_history (
-    date DATE PRIMARY KEY,
+    date DATE NOT NULL,
     nav_inr NUMERIC(14, 4) NOT NULL,
     cash_inr NUMERIC(14, 4) NOT NULL,
     equity_value_inr NUMERIC(14, 4) NOT NULL,
@@ -77,14 +83,17 @@ CREATE TABLE IF NOT EXISTS nav_history (
     nifty50_close NUMERIC(12, 4) DEFAULT 0,
     nifty50_daily_return_pct NUMERIC(8, 4) DEFAULT 0,
     total_llm_cost_usd_today NUMERIC(10, 6) DEFAULT 0,
+    peak_nav_inr NUMERIC(14, 4),
     instance_id TEXT NOT NULL DEFAULT 'main',
-    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (instance_id, date)
 );
 CREATE INDEX IF NOT EXISTS idx_nav_history_date ON nav_history(date ASC);
+CREATE INDEX IF NOT EXISTS idx_nav_history_instance ON nav_history(instance_id);
 
 -- 4b. PORTFOLIO METRICS (Precomputed Sharpe, Sortino, drawdown, benchmarks, agent stats)
 CREATE TABLE IF NOT EXISTS portfolio_metrics (
-    run_date DATE PRIMARY KEY,
+    run_date DATE NOT NULL,
     initial_capital_inr NUMERIC(14, 4) NOT NULL DEFAULT 1000000,
     sharpe NUMERIC(10, 4) NOT NULL DEFAULT 0,
     sortino NUMERIC(10, 4) NOT NULL DEFAULT 0,
@@ -100,12 +109,14 @@ CREATE TABLE IF NOT EXISTS portfolio_metrics (
     agent_hit_rates JSONB NOT NULL DEFAULT '[]'::jsonb,
     agent_cost_breakdown JSONB NOT NULL DEFAULT '[]'::jsonb,
     instance_id TEXT NOT NULL DEFAULT 'main',
-    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (instance_id, run_date)
 );
+CREATE INDEX IF NOT EXISTS idx_portfolio_metrics_instance ON portfolio_metrics(instance_id);
 
 -- 5. DAILY REPORTS (Comprehensive end-of-day run reports & agent outputs)
 CREATE TABLE IF NOT EXISTS daily_reports (
-    run_date DATE PRIMARY KEY,
+    run_date DATE NOT NULL,
     started_at TIMESTAMPTZ,
     completed_at TIMESTAMPTZ,
     duration_seconds NUMERIC(8, 2) DEFAULT 0,
@@ -114,8 +125,10 @@ CREATE TABLE IF NOT EXISTS daily_reports (
     run_errors JSONB DEFAULT '[]'::jsonb,
     tickers JSONB DEFAULT '[]'::jsonb,
     instance_id TEXT NOT NULL DEFAULT 'main',
-    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (instance_id, run_date)
 );
+CREATE INDEX IF NOT EXISTS idx_daily_reports_instance ON daily_reports(instance_id);
 
 -- 6. DAILY LOGS (Structured log session lines for web dashboard log viewer)
 CREATE TABLE IF NOT EXISTS daily_logs (
@@ -128,9 +141,10 @@ CREATE TABLE IF NOT EXISTS daily_logs (
     warning_count INTEGER DEFAULT 0,
     instance_id TEXT NOT NULL DEFAULT 'main',
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    CONSTRAINT unique_run_datetime UNIQUE (run_datetime)
+    CONSTRAINT unique_run_datetime UNIQUE (instance_id, run_datetime)
 );
 CREATE INDEX IF NOT EXISTS idx_daily_logs_date ON daily_logs(date);
+CREATE INDEX IF NOT EXISTS idx_daily_logs_instance ON daily_logs(instance_id);
 
 -- ==============================================================================
 -- Better Auth Schema for Next.js Authentication (User & Session Management)
@@ -374,3 +388,159 @@ CREATE TABLE IF NOT EXISTS bhavcopy_ingest_log (
     source TEXT NOT NULL DEFAULT 'nse_bhavcopy',
     ingested_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+-- ==============================================================================
+-- Snapshot synced through migrations 006–011
+-- Source of truth for existing databases: supabase/migrations/002..011*.sql
+-- ==============================================================================
+
+CREATE TABLE IF NOT EXISTS gate_evaluations (
+    id BIGSERIAL PRIMARY KEY,
+    instance_id TEXT NOT NULL DEFAULT 'main',
+    date DATE NOT NULL,
+    symbol TEXT NOT NULL,
+    gate_id TEXT NOT NULL,
+    gate_name TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL CHECK (status IN ('PASS', 'FAIL', 'UNKNOWN')),
+    observed JSONB NOT NULL DEFAULT '{}'::jsonb,
+    threshold JSONB NOT NULL DEFAULT '{}'::jsonb,
+    inputs JSONB NOT NULL DEFAULT '{}'::jsonb,
+    reason TEXT NOT NULL DEFAULT '',
+    value NUMERIC,
+    threshold_num NUMERIC,
+    cause TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT unique_gate_eval_instance_date_symbol_gate UNIQUE (instance_id, date, symbol, gate_id)
+);
+CREATE INDEX IF NOT EXISTS idx_gate_evaluations_instance_date
+    ON gate_evaluations(instance_id, date);
+
+CREATE TABLE IF NOT EXISTS run_context (
+    id BIGSERIAL PRIMARY KEY,
+    instance_id TEXT NOT NULL DEFAULT 'main',
+    date DATE NOT NULL,
+    git_sha TEXT NOT NULL DEFAULT '',
+    agent_models JSONB NOT NULL DEFAULT '{}'::jsonb,
+    effective_rules JSONB NOT NULL DEFAULT '{}'::jsonb,
+    funnel JSONB NOT NULL DEFAULT '{}'::jsonb,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT unique_run_context_instance_date UNIQUE (instance_id, date)
+);
+CREATE INDEX IF NOT EXISTS idx_run_context_instance_date
+    ON run_context(instance_id, date);
+
+CREATE TABLE IF NOT EXISTS run_funnel (
+    id BIGSERIAL PRIMARY KEY,
+    instance_id TEXT NOT NULL DEFAULT 'main',
+    run_date DATE NOT NULL,
+    universe_symbols_with_bars INTEGER,
+    bars_coverage_pct NUMERIC(6, 2),
+    bhavcopy_source TEXT,
+    scan_candidates INTEGER,
+    scan_trigger_breakdown JSONB NOT NULL DEFAULT '{}'::jsonb,
+    researched INTEGER,
+    research_failed INTEGER,
+    skipped_budget INTEGER,
+    pm_buy INTEGER,
+    pm_hold INTEGER,
+    pm_other INTEGER,
+    llm_fallback_count INTEGER,
+    gate_evaluated INTEGER,
+    gate_passed INTEGER,
+    queued INTEGER,
+    orders_filled INTEGER,
+    orders_expired INTEGER,
+    exits_by_reason JSONB NOT NULL DEFAULT '{}'::jsonb,
+    llm_cost_usd NUMERIC(12, 6),
+    duration_seconds NUMERIC(10, 2),
+    data_flags JSONB NOT NULL DEFAULT '{}'::jsonb,
+    screen_mode TEXT,
+    universe_total INTEGER,
+    eligible_count INTEGER,
+    setup_qualified_count INTEGER,
+    passed_g6_count INTEGER,
+    passed_g7_count INTEGER,
+    passed_external_count INTEGER,
+    selected_count INTEGER,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT unique_run_funnel_instance_date UNIQUE (instance_id, run_date)
+);
+CREATE INDEX IF NOT EXISTS idx_run_funnel_instance_date
+    ON run_funnel(instance_id, run_date DESC);
+
+CREATE TABLE IF NOT EXISTS weekly_reports (
+    id BIGSERIAL PRIMARY KEY,
+    instance_id TEXT NOT NULL DEFAULT 'main',
+    week_start DATE NOT NULL,
+    week_end DATE NOT NULL,
+    version TEXT NOT NULL DEFAULT '2.0',
+    status TEXT NOT NULL DEFAULT 'COMPLETE',
+    stats JSONB NOT NULL DEFAULT '{}'::jsonb,
+    funnel JSONB NOT NULL DEFAULT '{}'::jsonb,
+    blockers JSONB NOT NULL DEFAULT '{}'::jsonb,
+    sensitivity JSONB NOT NULL DEFAULT '{}'::jsonb,
+    near_misses JSONB NOT NULL DEFAULT '{}'::jsonb,
+    agents JSONB NOT NULL DEFAULT '{}'::jsonb,
+    data_health JSONB NOT NULL DEFAULT '{}'::jsonb,
+    performance JSONB NOT NULL DEFAULT '{}'::jsonb,
+    config_snapshot JSONB NOT NULL DEFAULT '{}'::jsonb,
+    config_diff JSONB NOT NULL DEFAULT '{}'::jsonb,
+    regime JSONB NOT NULL DEFAULT '{}'::jsonb,
+    findings JSONB NOT NULL DEFAULT '[]'::jsonb,
+    narrative JSONB,
+    report_md TEXT NOT NULL DEFAULT '',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT unique_weekly_reports_instance_week UNIQUE (instance_id, week_start)
+);
+CREATE INDEX IF NOT EXISTS idx_weekly_reports_instance_week
+    ON weekly_reports(instance_id, week_start DESC);
+
+CREATE TABLE IF NOT EXISTS eod_bars (
+    symbol TEXT NOT NULL,
+    date DATE NOT NULL,
+    series TEXT NOT NULL,
+    open NUMERIC(14, 4) NOT NULL,
+    high NUMERIC(14, 4) NOT NULL,
+    low NUMERIC(14, 4) NOT NULL,
+    close NUMERIC(14, 4) NOT NULL,
+    prev_close NUMERIC(14, 4),
+    volume BIGINT NOT NULL DEFAULT 0,
+    traded_value NUMERIC(20, 4) NOT NULL DEFAULT 0,
+    delivery_pct NUMERIC(8, 4),
+    isin TEXT,
+    PRIMARY KEY (symbol, date)
+);
+CREATE INDEX IF NOT EXISTS idx_eod_bars_date ON eod_bars(date DESC);
+
+CREATE TABLE IF NOT EXISTS corporate_action_events (
+    symbol TEXT NOT NULL,
+    date DATE NOT NULL,
+    factor NUMERIC(12, 6) NOT NULL,
+    stored_prev_close NUMERIC(14, 4),
+    bhavcopy_prev_close NUMERIC(14, 4),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (symbol, date)
+);
+
+CREATE TABLE IF NOT EXISTS screen_results (
+    id BIGSERIAL PRIMARY KEY,
+    instance_id TEXT NOT NULL DEFAULT 'main',
+    date DATE NOT NULL,
+    symbol TEXT NOT NULL,
+    stage_reached TEXT NOT NULL,
+    setups JSONB NOT NULL DEFAULT '[]'::jsonb,
+    features JSONB NOT NULL DEFAULT '{}'::jsonb,
+    levels JSONB NOT NULL DEFAULT '{}'::jsonb,
+    gate_results JSONB NOT NULL DEFAULT '{}'::jsonb,
+    rank INTEGER,
+    selected BOOLEAN NOT NULL DEFAULT FALSE,
+    reason TEXT NOT NULL DEFAULT '',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT unique_screen_results_instance_date_symbol UNIQUE (instance_id, date, symbol)
+);
+CREATE INDEX IF NOT EXISTS idx_screen_results_instance_date
+    ON screen_results(instance_id, date);

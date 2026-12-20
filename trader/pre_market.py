@@ -1,5 +1,5 @@
 """
-Pre-market digest entry point (08:30 IST Mon–Fri).
+Pre-market digest entry point (08:23 IST Mon–Fri).
 
 Sends the Slack digest with today's queued orders and watchlist.
 Makes no new trading decisions. Skips NSE holidays.

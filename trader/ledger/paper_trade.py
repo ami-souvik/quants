@@ -130,7 +130,7 @@ class PaperTradingLedger:
     Maintains the in-memory paper-trading portfolio state during a daily run.
 
     Lifecycle:
-      1. Instantiate with the persisted state from DynamoDB (or initial state).
+      1. Instantiate with the persisted state from Postgres (or initial state).
       2. For each ticker: call simulate_fill() → update_positions().
       3. At end of run: call calculate_nav() → persist the NAV snapshot.
     """
@@ -631,7 +631,7 @@ class PaperTradingLedger:
             daily_llm_cost_usd=daily_llm_cost_usd,
         )
 
-    # ── Position serialisation for DynamoDB ───────────────────────────────────
+    # ── Position serialisation for Postgres ───────────────────────────────────
 
     def open_positions_as_dicts(self) -> list[dict]:
         """Return all open positions as a list of dicts for Postgres persistence."""

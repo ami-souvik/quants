@@ -7,17 +7,17 @@
 
 | Job | Schedule (IST) | Workflow | Entry Point |
 | --- | --- | --- | --- |
-| Post-close pipeline | 16:30 Mon–Fri (`0 11 * * 1-5` UTC) | `.github/workflows/post_close.yml` | `python -m trader.daily_run` |
-| Pre-market digest | 08:30 Mon–Fri (`0 3 * * 1-5` UTC) | `.github/workflows/pre_market.yml` | `python -m trader.pre_market` |
+| Post-close pipeline | 18:15 Mon–Fri (`45 12 * * 1-5` UTC) | `.github/workflows/post_close.yml` | `python -m trader.daily_run` |
+| Pre-market digest | 08:23 Mon–Fri (`53 2 * * 1-5` UTC) | `.github/workflows/pre_market.yml` | `python -m trader.pre_market` |
 | Weekly review | 10:13 Sat (`43 4 * * 6` UTC) | `.github/workflows/weekly_review.yml` | `python -m trader.weekly_review` |
-| Watchdog | 18:00 Mon–Fri (`30 12 * * 1-5` UTC) | Vercel Cron | `/api/cron/watchdog` |
+| Watchdog | 19:37 Mon–Fri (`07 14 * * 1-5` UTC) | Vercel Cron | `/api/cron/watchdog` |
 
 ## Daily Cycle Across Jobs
 
 ```mermaid
 flowchart LR
-    PostClose["16:30 IST Post-Close (daily_run.py)"] -->|"Queues pending_orders"| Postgres[("Supabase Postgres")]
-    Postgres -->|"08:30 IST reads queued orders"| PreMarket["08:30 IST Pre-Market (pre_market.py)"]
+    PostClose["18:15 IST Post-Close (daily_run.py)"] -->|"Queues pending_orders"| Postgres[("Supabase Postgres")]
+    Postgres -->|"08:23 IST reads queued orders"| PreMarket["08:23 IST Pre-Market (pre_market.py)"]
     PreMarket -->|"DIGEST_PRE_MARKET"| Slack["Slack Webhook"]
     PostClose -->|"Fills at next open + alerts"| Slack
     Postgres -->|"Saturday 10:13 IST"| Weekly["Weekly Review (weekly_review.py)"]

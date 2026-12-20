@@ -328,7 +328,7 @@ Here is the exact sequence run every weekday at `18:15 IST`:
      - If `open > entry_high × 1.015` → **cancelled** (`EXPIRED · gap above zone` — refuse to overpay after an overnight jump).
      - If `open <= stop` → **cancelled** (`EXPIRED · opened below stop` — trade thesis already broke overnight).
      - If no bar exists yet → stays queued one day, then expires (`EXPIRED · no data`).
-     - Otherwise → **filled** at `open × 1.0003` (+3 bps slippage). Debits exact cost + regulatory fees from `PaperWallet`, records a `wallet_transactions` row, opens the position, and emits `FILL_BUY`.
+     - Otherwise → **filled** at `open × 1.0003` (+3 bps slippage baked into the fill price). Debits trade value + regulatory fees **only** (slippage is recorded separately for reporting, never double-counted) from `PaperWallet`, records a deterministic `wallet_transactions` row, opens the position, and emits `FILL_BUY`.
    - Guarded SQL (`WHERE status = 'QUEUED'`) ensures reruns can **never** fill the same order twice.
 3. **Step 2 — Deterministic Exits (`exits_step.py`)**
    - Checks every open holding in strict priority order across unreviewed raw daily bars:
@@ -338,7 +338,7 @@ Here is the exact sequence run every weekday at `18:15 IST`:
      4. **Target 1:** Else if `high >= target_price`, sells 100% at `target_price` (`TARGET_HIT`).  
         *(Why stop before target? With daily bars we can't see whether the high or low happened first during the day — so we always assume the conservative outcome: stop hits first.)*
      5. **Time Exit:** If `days_held >= horizon_days`, exits at `close` (`TIME_EXIT`).
-   - Credits net proceeds (minus sell fees + 3 bps slippage) back to `PaperWallet`, sends the exit alert, and logs stop-outs for the 3-day `G12` cooldown.
+   - Credits proceeds (`fill_price × qty` minus sell regulatory fees; 3 bps slippage is already reflected in `fill_price`) back to `PaperWallet`, computes canonical realised P&L net of both entry and exit costs, sends the exit alert, and logs stop-outs for the 3-day `G12` cooldown.
 4. **Step 3 — Mark to Market & Risk Brakes (`mark.py`)**
    - Values every open holding at today's raw closing price to compute total **NAV** (`cash + market value of holdings`), daily return, cumulative return, and drawdown from peak.
    - Evaluates portfolio circuit breakers (`10%` max drawdown, `15%` single-stock cap, `40%` sector cap, daily LLM budget) and the `3%` weekly loss brake.
@@ -348,7 +348,7 @@ Here is the exact sequence run every weekday at `18:15 IST`:
    - Runs the 6-agent LangGraph research team sequentially for each candidate while `daily_cost_usd < DAILY_LLM_BUDGET_USD`. If 0 candidates survive in `deterministic` mode (or universe health halted selection), skips AI research entirely (**$0 cost**).
 6. **Step 5 — Levels, 14-Rule Gate & Queue (`decide.py`)**
    - Computes authoritative levels & sizing (`compute_levels_and_size`).
-   - Evaluates all 14 gate rules (`G1`–`G14`) and persists **every** rule's structured pass/fail/unknown audit row (`gate_results` + `gate_evaluations`) — even for skipped stocks, so nothing is a black box.
+   - Evaluates all 14 gate rules (`G1`–`G14`) using real bar-date freshness and `high == low` circuit-lock checks (`G11`) plus today's existing queued/filled entries and sectors (`G12`), and persists **every** rule's structured pass/fail/unknown audit row (`gate_results` + `gate_evaluations`) — even for skipped stocks, so nothing is a black box.
    - Ranks gate survivors by `(score, net_rr)` and queues up to **2 new entries/day** (max **1 per sector**) into `pending_orders` as `QUEUED` for tomorrow's open.
 7. **Step 6 — Publish & Digest (`publish.py`)**
    - Saves `research_reports`, `watchlist_entries`, `run_funnel`, `portfolio_metrics`, and `daily_reports` (marks the run date complete *last*, so crashes before this point can be retried cleanly).

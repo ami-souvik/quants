@@ -98,12 +98,13 @@ export async function GET(request: NextRequest) {
 
   assertDatabaseUrl();
   const pool = getPool();
+  const instanceId = process.env.INSTANCE_ID ?? "main";
   const { rows } = await pool.query<{ run_date: string }>(
     `SELECT run_date::text
      FROM daily_reports
-     WHERE run_date = $1::date AND completed_at IS NOT NULL
+     WHERE instance_id = $1 AND run_date = $2::date AND completed_at IS NOT NULL
      LIMIT 1`,
-    [istDate]
+    [instanceId, istDate]
   );
 
   if (rows.length > 0) {

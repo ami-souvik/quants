@@ -11,16 +11,16 @@ Every table is scoped by `instance_id` (default `'main'`).
 | --- | --- | --- | --- | --- |
 | `profile` | Dashboard `/api/profile`, `/api/autopilot` | Step 0, Portfolio, Profile | `instance_id` | `003_autopilot_v1.sql` |
 | `pending_orders` | Step 5 (insert), Step 1 (status update) | Step 0, Pre-market, Portfolio | `(instance_id, created_date, symbol)` | `003_autopilot_v1.sql` |
-| `positions` | Step 1 (open), Step 2 (close) | Step 0, Portfolio, Review, Metrics | `id` (unique OPEN `(instance_id, ticker)`) | `schema.sql`, `003_autopilot_v1.sql`, `009_positions_key_and_state_integrity.sql` |
+| `positions` | Step 1 (open), Step 2 (close) | Step 0, Portfolio, Review, Metrics | `id` (unique OPEN `(instance_id, ticker)`) | `schema.sql`, `003`, `009`, `010` |
 | `trades` | Step 1 (`ENTRY`), Step 2 (`EXIT`) | Metrics, Review, G12 | `trade_id` | `schema.sql`, `003_autopilot_v1.sql` |
-| `nav_history` | Step 3 | Portfolio (`NavChart`), Analytics | `date` (filtered by `instance_id`) | `schema.sql`, `002`, `003` |
-| `portfolio_metrics` | Step 6 | Portfolio, Analytics | `run_date` | `002_precomputed_metrics.sql`, `003` |
-| `decisions` | Step 4 (`persist_postgres` node) | Decisions, Report | `(date, ticker, agent)` | `schema.sql`, `003_autopilot_v1.sql` |
+| `nav_history` | Step 3 | Portfolio (`NavChart`), Analytics | `(instance_id, date)` | `schema.sql`, `002`, `003`, `010`, `011` |
+| `portfolio_metrics` | Step 6 | Portfolio, Analytics | `(instance_id, run_date)` | `002_precomputed_metrics.sql`, `003`, `011` |
+| `decisions` | Step 4 (`persist_postgres` node) | Decisions, Report | `(instance_id, date, ticker, agent)` | `schema.sql`, `003_autopilot_v1.sql`, `011` |
 | `research_reports` | Step 6 | Stock deep dive (`/stock/[symbol]`) | `(instance_id, date, symbol)` | `003_autopilot_v1.sql` |
 | `gate_results` | Step 5 | Stock deep dive (`GateChecklist`), Review | `(instance_id, date, symbol)` | `003_autopilot_v1.sql` |
 | `watchlist_entries` | Step 6 | Watchlist (`/watchlist`), Pre-market | `(instance_id, date, symbol)` | `003_autopilot_v1.sql` |
-| `daily_reports` | Step 6 | Report (`/report`), Watchdog | `run_date` | `schema.sql`, `003_autopilot_v1.sql` |
-| `daily_logs` | `daily_run.py` | Logs (`/logs`) | `run_datetime` | `schema.sql`, `003_autopilot_v1.sql` |
+| `daily_reports` | Step 6 | Report (`/report`), Watchdog | `(instance_id, run_date)` | `schema.sql`, `003_autopilot_v1.sql`, `011` |
+| `daily_logs` | `daily_run.py` | Logs (`/logs`) | `(instance_id, run_datetime)` | `schema.sql`, `003_autopilot_v1.sql`, `011` |
 | `alerts` | `alerts/slack.py` | Portfolio (`AlertFeed`) | `dedupe_key` | `003_autopilot_v1.sql` |
 | `lessons` | `weekly_review.py` | Step 0 (`lessons_context`), Review | `id` (`week_start`) | `003_autopilot_v1.sql` |
 | `rule_proposals` | `weekly_review.py`, Dashboard | Review (`/review`) | `id` | `003_autopilot_v1.sql` |
@@ -48,6 +48,15 @@ Every table is scoped by `instance_id` (default `'main'`).
 8. `supabase/migrations/008_deterministic_screen.sql` — `eod_bars`, `corporate_action_events`, `screen_results`, and nullable screen funnel columns on `run_funnel`.
 9. `supabase/migrations/009_positions_key_and_state_integrity.sql` — Surrogate `id` PK on `positions` and partial unique index on `(instance_id, ticker) WHERE status = 'OPEN'`.
 10. `supabase/migrations/010_nav_peak_and_entry_cost.sql` — Persisted `peak_nav_inr` on `nav_history` and `entry_cost_inr` on `positions`.
+11. `supabase/migrations/011_instance_isolation_keys.sql` — Include `instance_id` in PK/UNIQUE keys for `nav_history`, `portfolio_metrics`, `daily_reports`, `daily_logs`, and `decisions`.
+
+## Read-Only State Audit
+
+Before applying migrations `009`–`011` to any existing database, take a `pg_dump` backup and run:
+
+```bash
+python -m trader.scripts.audit_state --instance main
+```
 
 ## Where in code
 - [schema.sql](file:///Users/macbookair/Documents/projects/quants/supabase/schema.sql)

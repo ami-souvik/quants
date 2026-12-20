@@ -1,5 +1,28 @@
 # Changelog
 
+## Pre-Executor State Integrity Fixes (W1–W16)
+
+Summary of behaviour changes (**before → after**):
+
+- **W1 — Weekend/holiday ledger restore:** `_load_ledger` and `mark.py` queried exact `trade_date - 1 day`, resetting cash, positions, and peak NAV every Monday and after NSE holidays. Now both call `postgres.get_latest_nav_before(trade_date)` (strictly `< trade_date`, scoped by `instance_id`).
+- **W2 — `positions` full persistence & surrogate PK:** `put_position` previously dropped 8 columns and keyed on `ticker` alone. Migration `009_positions_key_and_state_integrity.sql` switches PK to `id BIGSERIAL` with unique partial index `(instance_id, ticker) WHERE status = 'OPEN'`. All lifecycle columns are persisted; closed positions are popped from in-memory `ledger.positions` after persist, and `update_positions` treats `qty == 0` entries as not holding a slot.
+- **W3 — `put_trade` & deterministic IDs:** `put_trade` now persists `reason` and `instance_id` (and reads `trade_date`). Trade IDs and wallet transaction IDs use deterministic SHA-256 IDs (`trader.wallet.base.deterministic_id`) instead of random `uuid4()`, so retries after partial failure deduplicate cleanly.
+- **W4 — `pending_orders` guard & cancellation:** `put_pending_order` now updates on conflict only `WHERE pending_orders.status = 'QUEUED'`, preventing resurrection of `FILLED`/`EXPIRED`/`CANCELLED` orders. Added `postgres.cancel_queued_orders()`.
+- **W5 — Slippage double-count (BEHAVIOUR CHANGE):** Before: 3 bps slippage was baked into `fill_price` **and** also added into `total_cost_inr` deducted from cash (~6 bps extra per round trip, ~₹60 per ₹1L round trip). After: slippage remains inside `fill_price` and is still recorded in `slippage_bps`/`slippage_inr` for reporting, while `total_cost_inr` and cash deductions reflect **regulatory charges only**.
+- **W6 — Unified drawdown convention & `peak_nav_inr` (BEHAVIOUR CHANGE):** Before: `PaperTradingLedger` stored positive drawdown (breaking dashboard `<= -10` and weekly review `min()`), and `nav_history` lacked `peak_nav_inr`. After: drawdown is **zero or negative** everywhere in DB and reports; `circuit_breaker.py` checks `-drawdown_pct >= limit`; migration `010_nav_peak_and_entry_cost.sql` persists `peak_nav_inr`.
+- **W7 — Unrealised P&L:** `open_positions_as_dicts()` now computes and persists `unrealized_pnl_inr` and `unrealized_pnl_pct` (previously always `0.0`).
+- **W8 — Single realised P&L formula (BEHAVIOUR CHANGE):** Before: `execute_exit` excluded entry cost while `runner.py` FIFO matching included it. After: both call `compute_realised_pnl_inr()` net of **both** entry and exit costs, using persisted `positions.entry_cost_inr`.
+- **W9 — Real G11/G12 gate inputs (BEHAVIOUR CHANGE — tightens gate):** Before: `decide.py` hardcoded `data_is_fresh=True`, `is_circuit_locked=False`, and omitted `new_entries_today` / `sectors_entered_today`. After: G11 checks actual bar date freshness and `high == low` circuit-lock; G12 checks existing queued/bought entries and sectors for `trade_date`, and `rank_and_select_candidates` enforces remaining daily slots and blocked sectors.
+- **W10 — Postgres advisory locks:** Added `postgres.advisory_lock(job_name, instance_id)` around `daily_run`, `pre_market`, and `weekly_review` (clean exit `0` when held), neutralizing duplicate GitHub + Vercel cron triggers.
+- **W11 — Fail-closed production auth:** In `VERCEL_ENV === 'production'`, `api/cron/trigger`, `api/cron/watchdog`, and `requireSession()` now return `500` when their secret env var is missing and `401` on invalid credentials.
+- **W12 — Split adjustment persistence & unified threshold (BEHAVIOUR CHANGE):** `runner.py` now persists split-adjusted `QUEUED` orders back to `pending_orders`. Unified `bhavcopy.py` (3%) and `eod_store.py` (2%) onto `CORPORATE_ACTION_THRESHOLD = 0.03` (3% catches splits/bonuses >= 1:30 while avoiding minor dividend false positives).
+- **W13 — Full `instance_id` isolation:** Migration `011_instance_isolation_keys.sql` adds `instance_id` to PK/UNIQUE keys on `nav_history`, `portfolio_metrics`, `daily_reports`, `daily_logs`, and `decisions`. All `postgres.py` readers/writers, dashboard `supabase-data.ts` queries, and `watchdog` now scope by `instance_id`.
+- **W14 — Test isolation:** Added `trader/tests/conftest.py` disabling `.env` loading in pytest so tests are independent of local developer `.env`.
+- **W15 — Real-Postgres integration tests:** Added `docker-compose.yml`, CI `postgres-integration` service job in `.github/workflows/ci.yml`, and `trader/tests/test_postgres_integration.py` (skipped cleanly when `TEST_DATABASE_URL` is unset).
+- **W16 — Docs & schema sync:** Synced `supabase/schema.sql` through migration `011`, fixed schedule times (`18:15` / `08:23` / `10:13` IST), aligned `.env.example` `MAX_HOLD_DAYS=15` (legacy/unused), updated `docs/`, `CLAUDE.md`, `README.md`, and `dashboard/content/how-it-works.md`. Added read-only `python -m trader.scripts.audit_state`.
+
+---
+
 ## Pass 2 baseline
 
 Verified against commit `36c895b` (with uncommitted holiday/Slack fixes in working tree).

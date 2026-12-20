@@ -2,15 +2,13 @@
 Daily run report builder.
 
 Compiles the full DailyRunState into a structured DailyReport and persists
-it to DynamoDB as PK=DATE#{date}, SK=REPORT, type=DAILY_REPORT.
+it to PostgreSQL (`daily_reports`).
 
-The report is a single DynamoDB item containing:
+The report is a single row containing:
   - Run-level summary (NAV, cost, durations, decision counts)
   - Macro context (Nifty, FII/DII, macro indicators)
   - Per-ticker detail (all 5 agent outputs, errors, fill, token costs)
   - Run-level errors (infra failures that happened before/outside ticker loop)
-
-Stored as one item (~30–50 KB for 15 tickers) — well within DynamoDB's 400 KB limit.
 """
 from __future__ import annotations
 
@@ -45,7 +43,7 @@ def build_report(
         run_errors:  Errors that occurred at the run level (not per-ticker).
 
     Returns:
-        Report dict ready to be written to DynamoDB.
+        Report dict ready to be written to PostgreSQL.
     """
     run_date = run_state.get("run_date", "")
     completed_at = run_state.get("completed_at", datetime.now(IST).isoformat())

@@ -56,6 +56,16 @@ def test_all_migrations_listed():
         assert mig.name in dm_doc, f"Migration {mig.name} missing from docs/05-data-model.md"
 
 
+def test_schema_sql_contains_all_migration_tables():
+    schema_text = (ROOT / "supabase" / "schema.sql").read_text(encoding="utf-8")
+    create_re = re.compile(r"CREATE TABLE IF NOT EXISTS\s+(\w+)", re.IGNORECASE)
+    for mig in sorted((ROOT / "supabase" / "migrations").glob("*.sql")):
+        for tbl in create_re.findall(mig.read_text(encoding="utf-8")):
+            assert f"CREATE TABLE IF NOT EXISTS {tbl}" in schema_text, (
+                f"Table {tbl} from {mig.name} missing from supabase/schema.sql"
+            )
+
+
 def test_no_retired_infra_claims_in_live_docs():
     retired = ("DynamoDB", "ECS Fargate", "EventBridge", "boto3")
     for md in DOCS.glob("*.md"):

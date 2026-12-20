@@ -1,7 +1,7 @@
 """
 GitHub Actions entry point for the post-close paper-trading run.
 
-Triggered by GitHub Actions at 16:30 IST Mon–Fri (11:00 UTC, `0 11 * * 1-5`).
+Triggered by GitHub Actions at 18:15 IST Mon–Fri (12:45 UTC, `45 12 * * 1-5`).
 
 CRITICAL SAFETY GATES (checked before anything else):
 1. PAPER_TRADING_MODE must be True — exits hard if false.

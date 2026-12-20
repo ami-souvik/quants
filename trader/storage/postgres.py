@@ -338,21 +338,19 @@ def delete_position(ticker: str, instance_id: str | None = None) -> None:
 
 # ─── Decisions ───────────────────────────────────────────────────────────────
 
-def put_decision(item: dict) -> None:
+def put_decision(item: dict, instance_id: str | None = None) -> None:
     """Insert or update an agent decision."""
     settings = get_settings()
     if settings.dry_run:
         return
 
-    # DynamoDB compatibility extraction
+    inst = _inst(instance_id or item.get("instance_id"))
     date_val = item.get("date") or (item.get("PK", "").removeprefix("DATE#") if "PK" in item else None)
     ticker = item.get("ticker", "")
     agent = item.get("agent", "")
     model = item.get("model")
 
-    # If extracted from Dynamo format
     if not ticker and "SK" in item:
-        # SK format: TICKER#{symbol}#AGENT#{name}
         parts = item["SK"].split("#")
         if len(parts) >= 4:
             ticker = parts[1]
@@ -361,35 +359,37 @@ def put_decision(item: dict) -> None:
     clean_item = _serialize_for_json(item)
 
     sql = """
-    INSERT INTO decisions (date, ticker, agent, model, decision_data, created_at)
-    VALUES (%s, %s, %s, %s, %s::jsonb, NOW())
-    ON CONFLICT (date, ticker, agent) DO UPDATE SET
+    INSERT INTO decisions (instance_id, date, ticker, agent, model, decision_data, created_at)
+    VALUES (%s, %s, %s, %s, %s, %s::jsonb, NOW())
+    ON CONFLICT (instance_id, date, ticker, agent) DO UPDATE SET
         model = EXCLUDED.model,
         decision_data = EXCLUDED.decision_data,
         created_at = NOW();
     """
     with _get_connection() as conn:
         with conn.cursor() as cur:
-            cur.execute(sql, (date_val, ticker, agent, model, json.dumps(clean_item)))
+            cur.execute(sql, (inst, date_val, ticker, agent, model, json.dumps(clean_item)))
         conn.commit()
 
 
-def get_decision(date_str: str, ticker: str, agent: str) -> dict | None:
+def get_decision(date_str: str, ticker: str, agent: str, instance_id: str | None = None) -> dict | None:
     """Fetch a single agent decision."""
-    sql = "SELECT decision_data FROM decisions WHERE date = %s AND ticker = %s AND agent = %s;"
+    inst = _inst(instance_id)
+    sql = "SELECT decision_data FROM decisions WHERE instance_id = %s AND date = %s AND ticker = %s AND agent = %s;"
     with _get_connection() as conn:
         with conn.cursor() as cur:
-            cur.execute(sql, (date_str, ticker, agent))
+            cur.execute(sql, (inst, date_str, ticker, agent))
             row = cur.fetchone()
             return row["decision_data"] if row else None
 
 
-def get_decisions_for_date(date_str: str) -> list[dict]:
-    """Return all agent decision dicts for a given trading date."""
-    sql = "SELECT decision_data FROM decisions WHERE date = %s ORDER BY ticker ASC, agent ASC;"
+def get_decisions_for_date(date_str: str, instance_id: str | None = None) -> list[dict]:
+    """Return all agent decision dicts for a given trading date within an instance."""
+    inst = _inst(instance_id)
+    sql = "SELECT decision_data FROM decisions WHERE instance_id = %s AND date = %s ORDER BY ticker ASC, agent ASC;"
     with _get_connection() as conn:
         with conn.cursor() as cur:
-            cur.execute(sql, (date_str,))
+            cur.execute(sql, (inst, date_str))
             rows = cur.fetchall()
             return [r["decision_data"] for r in rows]
 
@@ -502,8 +502,7 @@ def put_nav(item: dict, instance_id: str | None = None) -> None:
     ) VALUES (
         %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, NOW()
     )
-    ON CONFLICT (date) DO UPDATE SET
-        instance_id = EXCLUDED.instance_id,
+    ON CONFLICT (instance_id, date) DO UPDATE SET
         nav_inr = EXCLUDED.nav_inr,
         cash_inr = EXCLUDED.cash_inr,
         equity_value_inr = EXCLUDED.equity_value_inr,
@@ -530,25 +529,26 @@ def put_nav(item: dict, instance_id: str | None = None) -> None:
         conn.commit()
 
 
-def put_portfolio_metrics(item: dict) -> None:
+def put_portfolio_metrics(item: dict, instance_id: str | None = None) -> None:
     """Persist precomputed portfolio metrics & benchmark series for a run_date."""
     settings = get_settings()
     if settings.dry_run:
         logger.debug("[DRY RUN] put_portfolio_metrics → %s", item.get("run_date"))
         return
 
+    inst = _inst(instance_id or item.get("instance_id"))
     run_date = item.get("run_date") or str(date.today())
     sql = """
     INSERT INTO portfolio_metrics (
-        run_date, initial_capital_inr, sharpe, sortino, max_drawdown_pct,
+        instance_id, run_date, initial_capital_inr, sharpe, sortino, max_drawdown_pct,
         current_drawdown_pct, win_rate, profit_factor, avg_win_loss_ratio,
         total_trades, total_llm_cost_usd, days_running,
         benchmark_comparison, agent_hit_rates, agent_cost_breakdown, created_at
     ) VALUES (
-        %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
+        %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
         %s::jsonb, %s::jsonb, %s::jsonb, NOW()
     )
-    ON CONFLICT (run_date) DO UPDATE SET
+    ON CONFLICT (instance_id, run_date) DO UPDATE SET
         initial_capital_inr = EXCLUDED.initial_capital_inr,
         sharpe = EXCLUDED.sharpe,
         sortino = EXCLUDED.sortino,
@@ -570,6 +570,7 @@ def put_portfolio_metrics(item: dict) -> None:
             cur.execute(
                 sql,
                 (
+                    inst,
                     run_date,
                     float(item.get("initial_capital_inr", settings.initial_capital_inr)),
                     float(item.get("sharpe", 0.0)),
@@ -617,18 +618,23 @@ def get_latest_nav_before(date_str: str, instance_id: str | None = None) -> dict
             return _serialize_for_json(row) if row else None
 
 
-def get_nav_history(from_date: str | None = None, to_date: str | None = None) -> list[dict]:
-    """Fetch NAV time series."""
-    sql = "SELECT * FROM nav_history"
-    params = []
+def get_nav_history(
+    from_date: str | None = None,
+    to_date: str | None = None,
+    instance_id: str | None = None,
+) -> list[dict]:
+    """Fetch NAV time series scoped by instance_id."""
+    inst = _inst(instance_id)
+    sql = "SELECT * FROM nav_history WHERE instance_id = %s"
+    params: list[Any] = [inst]
     if from_date and to_date:
-        sql += " WHERE date >= %s AND date <= %s"
+        sql += " AND date >= %s AND date <= %s"
         params.extend([from_date, to_date])
     elif from_date:
-        sql += " WHERE date >= %s"
+        sql += " AND date >= %s"
         params.append(from_date)
     elif to_date:
-        sql += " WHERE date <= %s"
+        sql += " AND date <= %s"
         params.append(to_date)
     sql += " ORDER BY date ASC;"
 
@@ -639,21 +645,22 @@ def get_nav_history(from_date: str | None = None, to_date: str | None = None) ->
             return [_serialize_for_json(r) for r in rows]
 
 
-def daily_run_already_completed(date_str: str) -> bool:
-    """Check if the daily run for date_str is already completed."""
-    nav = get_nav(date_str)
+def daily_run_already_completed(date_str: str, instance_id: str | None = None) -> bool:
+    """Check if the daily run for date_str is already completed for this instance."""
+    nav = get_nav(date_str, instance_id=instance_id)
     return nav is not None
 
 
 # ─── Daily Reports ──────────────────────────────────────────────────────────
 
-def save_daily_report(report: dict) -> None:
+def save_daily_report(report: dict, instance_id: str | None = None) -> None:
     """Persist daily report to daily_reports table."""
     settings = get_settings()
     if settings.dry_run:
         logger.info("[DRY RUN] save_daily_report for %s", report.get("run_date"))
         return
 
+    inst = _inst(instance_id or report.get("instance_id"))
     run_date = report.get("run_date")
     started_at = report.get("started_at")
     completed_at = report.get("completed_at")
@@ -665,12 +672,12 @@ def save_daily_report(report: dict) -> None:
 
     sql = """
     INSERT INTO daily_reports (
-        run_date, started_at, completed_at, duration_seconds,
+        instance_id, run_date, started_at, completed_at, duration_seconds,
         macro, summary, run_errors, tickers, created_at
     ) VALUES (
-        %s, %s, %s, %s, %s::jsonb, %s::jsonb, %s::jsonb, %s::jsonb, NOW()
+        %s, %s, %s, %s, %s, %s::jsonb, %s::jsonb, %s::jsonb, %s::jsonb, NOW()
     )
-    ON CONFLICT (run_date) DO UPDATE SET
+    ON CONFLICT (instance_id, run_date) DO UPDATE SET
         started_at = EXCLUDED.started_at,
         completed_at = EXCLUDED.completed_at,
         duration_seconds = EXCLUDED.duration_seconds,
@@ -682,17 +689,18 @@ def save_daily_report(report: dict) -> None:
     """
     with _get_connection() as conn:
         with conn.cursor() as cur:
-            cur.execute(sql, (run_date, started_at, completed_at, duration_s, macro, summary, run_errors, tickers))
+            cur.execute(sql, (inst, run_date, started_at, completed_at, duration_s, macro, summary, run_errors, tickers))
         conn.commit()
     logger.info("Daily report persisted to PostgreSQL for %s", run_date)
 
 
-def get_daily_report(date_str: str) -> dict | None:
-    """Fetch daily report for date string."""
-    sql = "SELECT * FROM daily_reports WHERE run_date = %s;"
+def get_daily_report(date_str: str, instance_id: str | None = None) -> dict | None:
+    """Fetch daily report for date string within an instance."""
+    inst = _inst(instance_id)
+    sql = "SELECT * FROM daily_reports WHERE instance_id = %s AND run_date = %s;"
     with _get_connection() as conn:
         with conn.cursor() as cur:
-            cur.execute(sql, (date_str,))
+            cur.execute(sql, (inst, date_str))
             row = cur.fetchone()
             if not row:
                 return None
@@ -716,19 +724,21 @@ def save_daily_log(
     lines: list[dict],
     error_count: int = 0,
     warning_count: int = 0,
+    instance_id: str | None = None,
 ) -> None:
     """Save parsed log lines for a run session."""
     settings = get_settings()
     if settings.dry_run:
         return
 
+    inst = _inst(instance_id)
     sql = """
     INSERT INTO daily_logs (
-        run_datetime, date, lines, total_lines, error_count, warning_count, created_at
+        instance_id, run_datetime, date, lines, total_lines, error_count, warning_count, created_at
     ) VALUES (
-        %s, %s, %s::jsonb, %s, %s, %s, NOW()
+        %s, %s, %s, %s::jsonb, %s, %s, %s, NOW()
     )
-    ON CONFLICT (run_datetime) DO UPDATE SET
+    ON CONFLICT (instance_id, run_datetime) DO UPDATE SET
         lines = EXCLUDED.lines,
         total_lines = EXCLUDED.total_lines,
         error_count = EXCLUDED.error_count,
@@ -738,27 +748,29 @@ def save_daily_log(
         with conn.cursor() as cur:
             cur.execute(
                 sql,
-                (run_datetime, date_str, json.dumps(_serialize_for_json(lines)), len(lines), error_count, warning_count)
+                (inst, run_datetime, date_str, json.dumps(_serialize_for_json(lines)), len(lines), error_count, warning_count)
             )
         conn.commit()
 
 
-def get_daily_logs(date_str: str) -> list[dict]:
-    """Fetch log lines for a date."""
-    sql = "SELECT lines FROM daily_logs WHERE date = %s ORDER BY created_at DESC LIMIT 1;"
+def get_daily_logs(date_str: str, instance_id: str | None = None) -> list[dict]:
+    """Fetch log lines for a date within an instance."""
+    inst = _inst(instance_id)
+    sql = "SELECT lines FROM daily_logs WHERE instance_id = %s AND date = %s ORDER BY created_at DESC LIMIT 1;"
     with _get_connection() as conn:
         with conn.cursor() as cur:
-            cur.execute(sql, (date_str,))
+            cur.execute(sql, (inst, date_str))
             row = cur.fetchone()
             return row["lines"] if row else []
 
 
-def list_log_sessions(date_str: str) -> list[dict]:
-    """List all log sessions for a date."""
-    sql = "SELECT run_datetime, total_lines, error_count, warning_count, created_at FROM daily_logs WHERE date = %s ORDER BY created_at DESC;"
+def list_log_sessions(date_str: str, instance_id: str | None = None) -> list[dict]:
+    """List all log sessions for a date within an instance."""
+    inst = _inst(instance_id)
+    sql = "SELECT run_datetime, total_lines, error_count, warning_count, created_at FROM daily_logs WHERE instance_id = %s AND date = %s ORDER BY created_at DESC;"
     with _get_connection() as conn:
         with conn.cursor() as cur:
-            cur.execute(sql, (date_str,))
+            cur.execute(sql, (inst, date_str))
             rows = cur.fetchall()
             return [
                 {
