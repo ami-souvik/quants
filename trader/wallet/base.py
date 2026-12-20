@@ -7,6 +7,7 @@ Docs: docs/09-modules.md
 """
 from __future__ import annotations
 
+import hashlib
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -14,6 +15,12 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 IST = ZoneInfo("Asia/Kolkata")
+
+
+def deterministic_id(namespace: str, *parts: object) -> str:
+    """Build a stable, reproducible ID from domain parts (SHA-256 hex, 32 chars)."""
+    raw = "|".join([namespace, *(str(p) for p in parts)])
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:32]
 
 
 class InsufficientFundsError(ValueError):

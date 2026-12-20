@@ -14,7 +14,6 @@ persisted to PostgreSQL after each ticker via the orchestration layer.
 from __future__ import annotations
 
 import logging
-import uuid
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from decimal import Decimal
@@ -33,6 +32,7 @@ from trader.ledger.cost_model import (
     slippage_amount,
 )
 from trader.wallet import PaperWallet, Wallet
+from trader.wallet.base import deterministic_id
 
 logger = logging.getLogger(__name__)
 IST = ZoneInfo("Asia/Kolkata")
@@ -318,6 +318,7 @@ class PaperTradingLedger:
             horizon_days=horizon_days,
             reason="ENTRY",
             trade_date_override=trade_date,
+            order_id=order.get("id"),
         )
         if fill is None:
             return None, "EXPIRED · invalid qty"
@@ -349,6 +350,8 @@ class PaperTradingLedger:
         horizon_days: int = 3,
         reason: str = "ENTRY",
         trade_date_override: str | None = None,
+        order_id: str | int | None = None,
+        instance_id: str | None = None,
     ) -> SimulatedFill | None:
         """
         Low-level fill primitive. Pipeline code must use `fill_pending_order`
@@ -386,6 +389,12 @@ class PaperTradingLedger:
         total_cost = regulatory_cost + slippage_inr
         cost_bps = (total_cost / trade_value * 10_000) if trade_value > 0 else 0.0
 
+        inst = instance_id or self._settings.instance_id
+        trade_dt = trade_date_override or self.trade_date
+        fill_reason = reason if decision == "EXIT" else "ENTRY"
+        seq_key = f"ord:{order_id}" if order_id is not None else f"seq:{len(self.fills)}"
+        trade_id = deterministic_id("trade", inst, trade_dt, ticker.upper(), side, fill_reason, seq_key)
+
         fill = SimulatedFill(
             ticker=ticker,
             side=side,
@@ -397,9 +406,9 @@ class PaperTradingLedger:
             total_cost_inr=round(total_cost, 2),
             cost_bps=round(cost_bps, 2),
             product_type="CNC",
-            trade_id=str(uuid.uuid4()),
-            trade_date=trade_date_override or self.trade_date,
-            reason=reason if decision == "EXIT" else "ENTRY",
+            trade_id=trade_id,
+            trade_date=trade_dt,
+            reason=fill_reason,
         )
 
         logger.info(
@@ -437,9 +446,10 @@ class PaperTradingLedger:
         if fill.side == "BUY":
             total_outlay = fill.trade_value_inr + fill.total_cost_inr
 
-            # Enforce max-positions limit
+            # Enforce max-positions limit (treat closed qty==0 entries as not holding a slot)
+            existing = self.positions.get(ticker)
             open_count = sum(1 for p in self.positions.values() if p.qty > 0)
-            if ticker not in self.positions and open_count >= max_pos_limit:
+            if (existing is None or existing.qty == 0) and open_count >= max_pos_limit:
                 logger.warning(
                     "[ledger] Max positions (%d) reached — BUY for %s rejected",
                     max_pos_limit, ticker,
@@ -455,7 +465,6 @@ class PaperTradingLedger:
                 self.fills.pop()
                 return
 
-            existing = self.positions.get(ticker)
             if existing and existing.qty > 0:
                 # Add to existing position (weighted avg price)
                 total_qty = existing.qty + fill.qty

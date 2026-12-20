@@ -374,24 +374,20 @@ def _persist_wallet_tx(tx) -> None:
 
 def _load_ledger(trade_date_str: str) -> PaperTradingLedger:
     """
-    Load the ledger from PostgreSQL if a previous run exists, else start from scratch.
-    Uses yesterday's NAV + today's open positions, backed by a persistent PaperWallet.
+    Load the ledger from PostgreSQL using the most recent NAV snapshot strictly
+    before `trade_date_str` (so weekends and holidays never reset portfolio state).
+    Starts from scratch only when no prior NAV row exists for this instance.
     """
-    from datetime import date, timedelta
     from trader.wallet import PaperWallet
 
-    today = date.fromisoformat(trade_date_str)
-    yesterday = (today - timedelta(days=1)).isoformat()
-
-    # Try to restore from yesterday's NAV snapshot
-    nav_item = postgres.get_nav(yesterday)
+    nav_item = postgres.get_latest_nav_before(trade_date_str)
     if nav_item is None:
-        logger.info("No prior NAV found — initialising ledger from scratch.")
+        logger.info("No prior NAV found before %s — initialising ledger from scratch.", trade_date_str)
         ledger = PaperTradingLedger.from_scratch(trade_date_str)
         ledger.wallet = PaperWallet(ledger.cash_inr, on_transaction=_persist_wallet_tx)
         return ledger
 
-    # Load today's open positions from PostgreSQL
+    # Load open positions from PostgreSQL for this instance
     position_items: list[dict] = postgres.get_open_positions()
 
     ledger = PaperTradingLedger.from_snapshot(

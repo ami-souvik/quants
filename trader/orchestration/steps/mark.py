@@ -68,8 +68,7 @@ def run_mark_step(
     """
     prev_nav = None
     try:
-        prev_date = (date.fromisoformat(trade_date) - timedelta(days=1)).isoformat()
-        prev_item = db.get_nav(prev_date)
+        prev_item = db.get_latest_nav_before(trade_date)
         if prev_item:
             prev_nav = float(prev_item.get("nav_inr", 0))
     except Exception:

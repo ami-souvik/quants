@@ -80,6 +80,8 @@ def run_exits_step(
             "realised_pnl_inr": pos.realised_pnl_inr,
             "r_multiple": pos.r_multiple,
         })
+        # Remove closed position from in-memory dict so a later re-entry starts clean
+        ledger.positions.pop(sym, None)
 
         if trig.reason == "STOP_HIT":
             res.stopped_out_dates[sym] = trig.exit_date

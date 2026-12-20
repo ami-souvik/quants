@@ -140,7 +140,7 @@ class TestStep2ExitsAndStep3Mark:
 
         # Step 3: simulate weekly loss > 3%
         db.get_nav_history.return_value = [{"date": "2026-05-29", "nav_inr": 1_050_000.0}]
-        db.get_nav.return_value = {"nav_inr": 1_000_000.0}
+        db.get_latest_nav_before.return_value = {"nav_inr": 1_000_000.0}
         rules = get_effective_rules(InvestorProfile())
         mark_res = run_mark_step(
             trade_date="2026-06-02",

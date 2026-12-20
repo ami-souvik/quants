@@ -7,10 +7,9 @@ Docs: docs/09-modules.md
 """
 from __future__ import annotations
 
-import uuid
 from typing import Any, Callable
 
-from trader.wallet.base import InsufficientFundsError, Wallet, WalletTransaction
+from trader.wallet.base import InsufficientFundsError, Wallet, WalletTransaction, deterministic_id
 
 
 class PaperWallet(Wallet):
@@ -41,11 +40,21 @@ class PaperWallet(Wallet):
         # 1 INR tolerance for floating-point rounding on fill costs
         return amount_inr <= self._balance_inr + 1.0
 
+    def _make_tx_id(self, side: str, reference: str, metadata: dict[str, Any] | None, tx_id: str | None) -> str:
+        if tx_id:
+            return tx_id
+        meta = metadata or {}
+        trade_id = meta.get("trade_id")
+        if trade_id:
+            return deterministic_id("wtx", side, reference, trade_id)
+        return deterministic_id("wtx", side, reference, len(self._transactions))
+
     def debit(
         self,
         amount_inr: float,
         reference: str,
         metadata: dict[str, Any] | None = None,
+        tx_id: str | None = None,
     ) -> WalletTransaction:
         amt = round(float(amount_inr), 2)
         if amt < 0:
@@ -56,7 +65,7 @@ class PaperWallet(Wallet):
             )
         self._balance_inr = round(max(0.0, self._balance_inr - amt), 2)
         tx = WalletTransaction(
-            tx_id=str(uuid.uuid4()),
+            tx_id=self._make_tx_id("DEBIT", reference, metadata, tx_id),
             side="DEBIT",
             amount_inr=amt,
             balance_after_inr=self._balance_inr,
@@ -73,13 +82,14 @@ class PaperWallet(Wallet):
         amount_inr: float,
         reference: str,
         metadata: dict[str, Any] | None = None,
+        tx_id: str | None = None,
     ) -> WalletTransaction:
         amt = round(float(amount_inr), 2)
         if amt < 0:
             raise ValueError("Credit amount must be non-negative.")
         self._balance_inr = round(self._balance_inr + amt, 2)
         tx = WalletTransaction(
-            tx_id=str(uuid.uuid4()),
+            tx_id=self._make_tx_id("CREDIT", reference, metadata, tx_id),
             side="CREDIT",
             amount_inr=amt,
             balance_after_inr=self._balance_inr,

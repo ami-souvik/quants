@@ -145,6 +145,7 @@ def execute_exit(
     if pos.qty <= 0:
         return None
 
+    exit_key = f"exit:{pos.entry_fill_date or pos.entry_date}:{trigger.exit_date}"
     fill = ledger.simulate_fill(
         ticker=pos.ticker,
         decision="EXIT",
@@ -152,6 +153,7 @@ def execute_exit(
         close_price=trigger.exit_price,
         reason=trigger.reason,
         trade_date_override=trigger.exit_date,
+        order_id=exit_key,
     )
     if fill is None:
         return None

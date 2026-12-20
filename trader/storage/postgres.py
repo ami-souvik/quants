@@ -57,14 +57,15 @@ def _serialize_for_json(obj: Any) -> Any:
 
 # ─── Positions ───────────────────────────────────────────────────────────────
 
-def put_position(item: dict) -> None:
-    """Upsert a position record into the positions table."""
+def put_position(item: dict, instance_id: str | None = None) -> None:
+    """Upsert a position record into the positions table, persisting all lifecycle columns."""
     settings = get_settings()
     if settings.dry_run:
         logger.debug("[DRY RUN] put_position → %s", item.get("ticker"))
         return
 
-    ticker = item.get("ticker", "").upper()
+    inst = _inst(instance_id or item.get("instance_id"))
+    ticker = str(item.get("ticker", "")).upper()
     qty = int(item.get("qty", 0))
     avg_price = float(item.get("avg_price", 0.0))
     days_held = int(item.get("days_held", 0))
@@ -73,81 +74,212 @@ def put_position(item: dict) -> None:
     unrealized_pnl_pct = float(item.get("unrealized_pnl_pct", 0.0))
     stop_loss_price = float(item.get("stop_loss_price", 0.0))
     target_price = float(item.get("target_price", 0.0))
-    kill_conditions = json.dumps(item.get("kill_conditions", []))
+    kill_conditions = json.dumps(_serialize_for_json(item.get("kill_conditions", [])))
     entry_date = item.get("entry_date")
     horizon_days = int(item.get("horizon_days", 5))
-    sector = item.get("sector", "")
+    sector = str(item.get("sector", ""))
     is_closed = bool(item.get("is_closed", False) or qty == 0)
+    status = str(item.get("status") or ("TIME_EXIT" if is_closed else "OPEN"))
+    if is_closed and status == "OPEN":
+        status = str(item.get("exit_reason") or "TIME_EXIT")
+    exit_reason = item.get("exit_reason")
+    entry_fill_date = item.get("entry_fill_date")
+    exit_date = item.get("exit_date")
+    exit_price = float(item["exit_price"]) if item.get("exit_price") is not None else None
+    realised_pnl_inr = float(item["realised_pnl_inr"]) if item.get("realised_pnl_inr") is not None else None
+    r_multiple = float(item["r_multiple"]) if item.get("r_multiple") is not None else None
+    pos_id = item.get("id")
 
-    sql = """
-    INSERT INTO positions (
-        ticker, qty, avg_price, days_held, current_price,
+    params = (
+        inst, ticker, qty, avg_price, days_held, current_price,
         unrealized_pnl_inr, unrealized_pnl_pct, stop_loss_price, target_price,
-        kill_conditions, entry_date, horizon_days, sector, is_closed, updated_at
-    ) VALUES (
-        %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s, %s, %s, %s, NOW()
+        kill_conditions, entry_date, horizon_days, sector, is_closed,
+        status, exit_reason, entry_fill_date, exit_date, exit_price,
+        realised_pnl_inr, r_multiple,
     )
-    ON CONFLICT (ticker) DO UPDATE SET
-        qty = EXCLUDED.qty,
-        avg_price = EXCLUDED.avg_price,
-        days_held = EXCLUDED.days_held,
-        current_price = EXCLUDED.current_price,
-        unrealized_pnl_inr = EXCLUDED.unrealized_pnl_inr,
-        unrealized_pnl_pct = EXCLUDED.unrealized_pnl_pct,
-        stop_loss_price = EXCLUDED.stop_loss_price,
-        target_price = EXCLUDED.target_price,
-        kill_conditions = EXCLUDED.kill_conditions,
-        entry_date = EXCLUDED.entry_date,
-        horizon_days = EXCLUDED.horizon_days,
-        sector = EXCLUDED.sector,
-        is_closed = EXCLUDED.is_closed,
-        updated_at = NOW();
-    """
+
     with _get_connection() as conn:
         with conn.cursor() as cur:
-            cur.execute(
-                sql,
-                (
-                    ticker, qty, avg_price, days_held, current_price,
+            if pos_id is not None:
+                sql = """
+                INSERT INTO positions (
+                    id, instance_id, ticker, qty, avg_price, days_held, current_price,
                     unrealized_pnl_inr, unrealized_pnl_pct, stop_loss_price, target_price,
-                    kill_conditions, entry_date, horizon_days, sector, is_closed
-                ),
-            )
+                    kill_conditions, entry_date, horizon_days, sector, is_closed,
+                    status, exit_reason, entry_fill_date, exit_date, exit_price,
+                    realised_pnl_inr, r_multiple, updated_at
+                ) VALUES (
+                    %s, %s, %s, %s, %s, %s, %s,
+                    %s, %s, %s, %s,
+                    %s::jsonb, %s, %s, %s, %s,
+                    %s, %s, %s, %s, %s,
+                    %s, %s, NOW()
+                )
+                ON CONFLICT (id) DO UPDATE SET
+                    instance_id = EXCLUDED.instance_id,
+                    ticker = EXCLUDED.ticker,
+                    qty = EXCLUDED.qty,
+                    avg_price = EXCLUDED.avg_price,
+                    days_held = EXCLUDED.days_held,
+                    current_price = EXCLUDED.current_price,
+                    unrealized_pnl_inr = EXCLUDED.unrealized_pnl_inr,
+                    unrealized_pnl_pct = EXCLUDED.unrealized_pnl_pct,
+                    stop_loss_price = EXCLUDED.stop_loss_price,
+                    target_price = EXCLUDED.target_price,
+                    kill_conditions = EXCLUDED.kill_conditions,
+                    entry_date = EXCLUDED.entry_date,
+                    horizon_days = EXCLUDED.horizon_days,
+                    sector = EXCLUDED.sector,
+                    is_closed = EXCLUDED.is_closed,
+                    status = EXCLUDED.status,
+                    exit_reason = EXCLUDED.exit_reason,
+                    entry_fill_date = EXCLUDED.entry_fill_date,
+                    exit_date = EXCLUDED.exit_date,
+                    exit_price = EXCLUDED.exit_price,
+                    realised_pnl_inr = EXCLUDED.realised_pnl_inr,
+                    r_multiple = EXCLUDED.r_multiple,
+                    updated_at = NOW();
+                """
+                cur.execute(sql, (pos_id, *params))
+            elif is_closed:
+                # Close existing OPEN row in place so prior closed rows are never overwritten
+                cur.execute(
+                    """
+                    UPDATE positions SET
+                        qty = %s,
+                        avg_price = %s,
+                        days_held = %s,
+                        current_price = %s,
+                        unrealized_pnl_inr = %s,
+                        unrealized_pnl_pct = %s,
+                        stop_loss_price = %s,
+                        target_price = %s,
+                        kill_conditions = %s::jsonb,
+                        entry_date = %s,
+                        horizon_days = %s,
+                        sector = %s,
+                        is_closed = %s,
+                        status = %s,
+                        exit_reason = %s,
+                        entry_fill_date = %s,
+                        exit_date = %s,
+                        exit_price = %s,
+                        realised_pnl_inr = %s,
+                        r_multiple = %s,
+                        updated_at = NOW()
+                    WHERE instance_id = %s AND ticker = %s AND status = 'OPEN';
+                    """,
+                    (
+                        qty, avg_price, days_held, current_price,
+                        unrealized_pnl_inr, unrealized_pnl_pct, stop_loss_price, target_price,
+                        kill_conditions, entry_date, horizon_days, sector, is_closed,
+                        status, exit_reason, entry_fill_date, exit_date, exit_price,
+                        realised_pnl_inr, r_multiple, inst, ticker,
+                    ),
+                )
+                if (cur.rowcount or 0) == 0:
+                    cur.execute(
+                        """
+                        INSERT INTO positions (
+                            instance_id, ticker, qty, avg_price, days_held, current_price,
+                            unrealized_pnl_inr, unrealized_pnl_pct, stop_loss_price, target_price,
+                            kill_conditions, entry_date, horizon_days, sector, is_closed,
+                            status, exit_reason, entry_fill_date, exit_date, exit_price,
+                            realised_pnl_inr, r_multiple, updated_at
+                        ) VALUES (
+                            %s, %s, %s, %s, %s, %s,
+                            %s, %s, %s, %s,
+                            %s::jsonb, %s, %s, %s, %s,
+                            %s, %s, %s, %s, %s,
+                            %s, %s, NOW()
+                        );
+                        """,
+                        params,
+                    )
+            else:
+                sql = """
+                INSERT INTO positions (
+                    instance_id, ticker, qty, avg_price, days_held, current_price,
+                    unrealized_pnl_inr, unrealized_pnl_pct, stop_loss_price, target_price,
+                    kill_conditions, entry_date, horizon_days, sector, is_closed,
+                    status, exit_reason, entry_fill_date, exit_date, exit_price,
+                    realised_pnl_inr, r_multiple, updated_at
+                ) VALUES (
+                    %s, %s, %s, %s, %s, %s,
+                    %s, %s, %s, %s,
+                    %s::jsonb, %s, %s, %s, %s,
+                    %s, %s, %s, %s, %s,
+                    %s, %s, NOW()
+                )
+                ON CONFLICT (instance_id, ticker) WHERE status = 'OPEN' DO UPDATE SET
+                    qty = EXCLUDED.qty,
+                    avg_price = EXCLUDED.avg_price,
+                    days_held = EXCLUDED.days_held,
+                    current_price = EXCLUDED.current_price,
+                    unrealized_pnl_inr = EXCLUDED.unrealized_pnl_inr,
+                    unrealized_pnl_pct = EXCLUDED.unrealized_pnl_pct,
+                    stop_loss_price = EXCLUDED.stop_loss_price,
+                    target_price = EXCLUDED.target_price,
+                    kill_conditions = EXCLUDED.kill_conditions,
+                    entry_date = EXCLUDED.entry_date,
+                    horizon_days = EXCLUDED.horizon_days,
+                    sector = EXCLUDED.sector,
+                    is_closed = EXCLUDED.is_closed,
+                    status = EXCLUDED.status,
+                    exit_reason = EXCLUDED.exit_reason,
+                    entry_fill_date = EXCLUDED.entry_fill_date,
+                    exit_date = EXCLUDED.exit_date,
+                    exit_price = EXCLUDED.exit_price,
+                    realised_pnl_inr = EXCLUDED.realised_pnl_inr,
+                    r_multiple = EXCLUDED.r_multiple,
+                    updated_at = NOW();
+                """
+                cur.execute(sql, params)
         conn.commit()
 
 
-def get_position(ticker: str, date_str: str | None = None) -> dict | None:
-    """Fetch position for a ticker. Returns None if not found or closed."""
-    sql = "SELECT * FROM positions WHERE ticker = %s AND is_closed = FALSE;"
+def get_position(ticker: str, date_str: str | None = None, instance_id: str | None = None) -> dict | None:
+    """Fetch open position for a ticker within an instance. Returns None if not found or closed."""
+    inst = _inst(instance_id)
+    sql = "SELECT * FROM positions WHERE instance_id = %s AND ticker = %s AND status = 'OPEN' AND is_closed = FALSE;"
     with _get_connection() as conn:
         with conn.cursor() as cur:
-            cur.execute(sql, (ticker.upper(),))
+            cur.execute(sql, (inst, ticker.upper()))
             row = cur.fetchone()
             if row:
-                # Convert Decimals/Dates for API compatibility
                 row = _serialize_for_json(row)
             return row
 
 
-def get_open_positions() -> list[dict]:
-    """Return all currently open positions (qty > 0 and is_closed = false)."""
-    sql = "SELECT * FROM positions WHERE is_closed = FALSE AND qty > 0 ORDER BY ticker ASC;"
+def get_open_positions(instance_id: str | None = None) -> list[dict]:
+    """Return all currently open positions (status = 'OPEN', is_closed = false, qty > 0)."""
+    inst = _inst(instance_id)
+    sql = """
+    SELECT * FROM positions
+    WHERE instance_id = %s AND status = 'OPEN' AND is_closed = FALSE AND qty > 0
+    ORDER BY ticker ASC;
+    """
     with _get_connection() as conn:
         with conn.cursor() as cur:
-            cur.execute(sql)
+            cur.execute(sql, (inst,))
             rows = cur.fetchall()
             return [_serialize_for_json(r) for r in rows]
 
 
-def delete_position(ticker: str) -> None:
-    """Mark position as closed (or delete)."""
+def delete_position(ticker: str, instance_id: str | None = None) -> None:
+    """Mark an open position as closed."""
     settings = get_settings()
     if settings.dry_run:
         return
-    sql = "UPDATE positions SET is_closed = TRUE, qty = 0, updated_at = NOW() WHERE ticker = %s;"
+    inst = _inst(instance_id)
+    sql = """
+    UPDATE positions
+    SET is_closed = TRUE, qty = 0, status = COALESCE(exit_reason, 'CANCELLED'), updated_at = NOW()
+    WHERE instance_id = %s AND ticker = %s AND status = 'OPEN';
+    """
     with _get_connection() as conn:
         with conn.cursor() as cur:
-            cur.execute(sql, (ticker.upper(),))
+            cur.execute(sql, (inst, ticker.upper()))
         conn.commit()
 
 
@@ -211,16 +343,21 @@ def get_decisions_for_date(date_str: str) -> list[dict]:
 
 # ─── Trades ─────────────────────────────────────────────────────────────────
 
-def put_trade(item: dict) -> None:
-    """Insert a simulated trade fill."""
+def put_trade(item: dict, instance_id: str | None = None) -> None:
+    """Insert a simulated trade fill idempotently (persisting reason and instance_id)."""
     settings = get_settings()
     if settings.dry_run:
         return
 
+    inst = _inst(instance_id or item.get("instance_id"))
     trade_id = item.get("trade_id") or item.get("SK", "").removeprefix("TRADE#") or str(datetime.now(IST).timestamp())
-    date_val = item.get("date") or (item.get("PK", "").removeprefix("DATE#") if "PK" in item else str(date.today()))
-    ticker = item.get("ticker", "")
-    side = item.get("side", item.get("action", "BUY"))
+    date_val = (
+        item.get("date")
+        or item.get("trade_date")
+        or (item.get("PK", "").removeprefix("DATE#") if "PK" in item else str(date.today()))
+    )
+    ticker = str(item.get("ticker", "")).upper()
+    side = str(item.get("side", item.get("action", "BUY")))
     qty = int(item.get("qty", 0))
     price = float(item.get("price", item.get("fill_price", 0.0)))
     trade_value_inr = float(item.get("trade_value_inr", 0.0))
@@ -228,44 +365,55 @@ def put_trade(item: dict) -> None:
     cost_bps = float(item.get("cost_bps", item.get("simulated_cost_bps", 0.0)))
     slippage_bps = float(item.get("slippage_bps", 0.0))
     charges_breakdown = json.dumps(_serialize_for_json(item.get("charges_breakdown", {})))
+    reason = str(item.get("reason", "ENTRY"))
 
     sql = """
     INSERT INTO trades (
-        trade_id, date, ticker, side, qty, price, trade_value_inr,
-        cost_inr, cost_bps, slippage_bps, charges_breakdown, created_at
+        trade_id, instance_id, date, ticker, side, qty, price, trade_value_inr,
+        cost_inr, cost_bps, slippage_bps, charges_breakdown, reason, created_at
     ) VALUES (
-        %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb, NOW()
+        %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s, NOW()
     )
     ON CONFLICT (trade_id) DO UPDATE SET
+        instance_id = EXCLUDED.instance_id,
         price = EXCLUDED.price,
         trade_value_inr = EXCLUDED.trade_value_inr,
-        cost_inr = EXCLUDED.cost_inr;
+        cost_inr = EXCLUDED.cost_inr,
+        cost_bps = EXCLUDED.cost_bps,
+        slippage_bps = EXCLUDED.slippage_bps,
+        charges_breakdown = EXCLUDED.charges_breakdown,
+        reason = EXCLUDED.reason;
     """
     with _get_connection() as conn:
         with conn.cursor() as cur:
             cur.execute(
                 sql,
-                (trade_id, date_val, ticker, side, qty, price, trade_value_inr, cost_inr, cost_bps, slippage_bps, charges_breakdown)
+                (
+                    trade_id, inst, date_val, ticker, side, qty, price, trade_value_inr,
+                    cost_inr, cost_bps, slippage_bps, charges_breakdown, reason,
+                ),
             )
         conn.commit()
 
 
-def get_trades_for_date(date_str: str) -> list[dict]:
-    """Return all trades for a given date."""
-    sql = "SELECT * FROM trades WHERE date = %s ORDER BY created_at ASC;"
+def get_trades_for_date(date_str: str, instance_id: str | None = None) -> list[dict]:
+    """Return all trades for a given date within an instance."""
+    inst = _inst(instance_id)
+    sql = "SELECT * FROM trades WHERE instance_id = %s AND date = %s ORDER BY created_at ASC;"
     with _get_connection() as conn:
         with conn.cursor() as cur:
-            cur.execute(sql, (date_str,))
+            cur.execute(sql, (inst, date_str))
             rows = cur.fetchall()
             return [_serialize_for_json(r) for r in rows]
 
 
-def get_all_trades() -> list[dict]:
-    """Return all trades in history."""
-    sql = "SELECT * FROM trades ORDER BY date ASC, created_at ASC;"
+def get_all_trades(instance_id: str | None = None) -> list[dict]:
+    """Return all trades in history within an instance."""
+    inst = _inst(instance_id)
+    sql = "SELECT * FROM trades WHERE instance_id = %s ORDER BY date ASC, created_at ASC;"
     with _get_connection() as conn:
         with conn.cursor() as cur:
-            cur.execute(sql)
+            cur.execute(sql, (inst,))
             rows = cur.fetchall()
             return [_serialize_for_json(r) for r in rows]
 
@@ -384,12 +532,29 @@ def put_portfolio_metrics(item: dict) -> None:
         conn.commit()
 
 
-def get_nav(date_str: str) -> dict | None:
-    """Fetch NAV snapshot for a date."""
-    sql = "SELECT * FROM nav_history WHERE date = %s;"
+def get_nav(date_str: str, instance_id: str | None = None) -> dict | None:
+    """Fetch NAV snapshot for an exact date within an instance."""
+    inst = _inst(instance_id)
+    sql = "SELECT * FROM nav_history WHERE instance_id = %s AND date = %s;"
     with _get_connection() as conn:
         with conn.cursor() as cur:
-            cur.execute(sql, (date_str,))
+            cur.execute(sql, (inst, date_str))
+            row = cur.fetchone()
+            return _serialize_for_json(row) if row else None
+
+
+def get_latest_nav_before(date_str: str, instance_id: str | None = None) -> dict | None:
+    """Fetch the most recent NAV snapshot strictly before `date_str` for an instance."""
+    inst = _inst(instance_id)
+    sql = """
+    SELECT * FROM nav_history
+    WHERE instance_id = %s AND date < %s::date
+    ORDER BY date DESC
+    LIMIT 1;
+    """
+    with _get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(sql, (inst, date_str))
             row = cur.fetchone()
             return _serialize_for_json(row) if row else None
 
@@ -845,8 +1010,13 @@ def put_pending_order(order: dict, instance_id: str | None = None) -> None:
         target1 = EXCLUDED.target1,
         target2 = EXCLUDED.target2,
         horizon_days = EXCLUDED.horizon_days,
+        sector = EXCLUDED.sector,
+        kill_conditions = EXCLUDED.kill_conditions,
+        thesis_summary = EXCLUDED.thesis_summary,
+        score = EXCLUDED.score,
         status = EXCLUDED.status,
-        updated_at = NOW();
+        updated_at = NOW()
+    WHERE pending_orders.status = 'QUEUED';
     """
     with _get_connection() as conn:
         with conn.cursor() as cur:
@@ -904,6 +1074,28 @@ def update_pending_order_status(
             row = cur.fetchone()
         conn.commit()
     return _serialize_for_json(row) if row else None
+
+
+def cancel_queued_orders(
+    reason: str = "CANCELLED · autopilot disabled",
+    instance_id: str | None = None,
+) -> list[dict]:
+    """Cancel all currently QUEUED pending_orders for an instance."""
+    if get_settings().dry_run:
+        return []
+    inst = _inst(instance_id)
+    sql = """
+    UPDATE pending_orders
+    SET status = 'CANCELLED', expiry_reason = %s, updated_at = NOW()
+    WHERE instance_id = %s AND status = 'QUEUED'
+    RETURNING *;
+    """
+    with _get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(sql, (reason, inst))
+            rows = cur.fetchall()
+        conn.commit()
+    return [_serialize_for_json(r) for r in rows]
 
 
 def insert_alert(

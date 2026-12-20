@@ -11,7 +11,7 @@ Every table is scoped by `instance_id` (default `'main'`).
 | --- | --- | --- | --- | --- |
 | `profile` | Dashboard `/api/profile`, `/api/autopilot` | Step 0, Portfolio, Profile | `instance_id` | `003_autopilot_v1.sql` |
 | `pending_orders` | Step 5 (insert), Step 1 (status update) | Step 0, Pre-market, Portfolio | `(instance_id, created_date, symbol)` | `003_autopilot_v1.sql` |
-| `positions` | Step 1 (open), Step 2 (close) | Step 0, Portfolio, Review, Metrics | `ticker` (filtered by `instance_id`) | `schema.sql`, `003_autopilot_v1.sql` |
+| `positions` | Step 1 (open), Step 2 (close) | Step 0, Portfolio, Review, Metrics | `id` (unique OPEN `(instance_id, ticker)`) | `schema.sql`, `003_autopilot_v1.sql`, `009_positions_key_and_state_integrity.sql` |
 | `trades` | Step 1 (`ENTRY`), Step 2 (`EXIT`) | Metrics, Review, G12 | `trade_id` | `schema.sql`, `003_autopilot_v1.sql` |
 | `nav_history` | Step 3 | Portfolio (`NavChart`), Analytics | `date` (filtered by `instance_id`) | `schema.sql`, `002`, `003` |
 | `portfolio_metrics` | Step 6 | Portfolio, Analytics | `run_date` | `002_precomputed_metrics.sql`, `003` |
@@ -46,6 +46,7 @@ Every table is scoped by `instance_id` (default `'main'`).
 6. `supabase/migrations/006_gate_evaluations_and_run_context.sql` — Per-gate `gate_evaluations` table, `run_context` snapshot table, and read-only views `v_gate_failures_7d` & `v_g6_detail`.
 7. `supabase/migrations/007_weekly_review_diagnostics.sql` — `run_funnel`, `weekly_reports`, additive structured values/levels/cause on `gate_results` & `gate_evaluations`, and idempotency hash columns on `lessons` & `rule_proposals`.
 8. `supabase/migrations/008_deterministic_screen.sql` — `eod_bars`, `corporate_action_events`, `screen_results`, and nullable screen funnel columns on `run_funnel`.
+9. `supabase/migrations/009_positions_key_and_state_integrity.sql` — Surrogate `id` PK on `positions` and partial unique index on `(instance_id, ticker) WHERE status = 'OPEN'`.
 
 ## Where in code
 - [schema.sql](file:///Users/macbookair/Documents/projects/quants/supabase/schema.sql)

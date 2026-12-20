@@ -154,8 +154,9 @@ export async function getPositions(): Promise<PositionsResponse> {
               unrealized_pnl_inr, unrealized_pnl_pct, stop_loss_price,
               target_price, kill_conditions, entry_date::text, horizon_days, sector
        FROM positions
-       WHERE is_closed = FALSE AND qty > 0
-       ORDER BY ticker ASC`
+       WHERE instance_id = $1 AND status = 'OPEN' AND is_closed = FALSE AND qty > 0
+       ORDER BY ticker ASC`,
+      [INSTANCE_ID]
     ),
   ]);
 

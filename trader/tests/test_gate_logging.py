@@ -453,7 +453,7 @@ class TestDecideFunnelAlertsAndPersistence:
             patch("trader.orchestration.runner.postgres.get_rule_overrides", return_value={}),
             patch("trader.orchestration.runner.postgres.get_lessons", return_value=[]),
             patch("trader.orchestration.runner.postgres.get_nav_history", return_value=[]),
-            patch("trader.orchestration.runner.postgres.get_nav", return_value=None),
+            patch("trader.orchestration.runner.postgres.get_latest_nav_before", return_value=None),
             patch("trader.orchestration.runner.postgres.get_open_positions", return_value=[]),
             patch("trader.orchestration.runner.postgres.get_pending_orders", return_value=[]),
             patch("trader.orchestration.runner.postgres.put_position"),
