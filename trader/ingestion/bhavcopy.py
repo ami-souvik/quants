@@ -25,6 +25,7 @@ from typing import Any, Callable
 import pandas as pd
 import yfinance as yf
 
+from trader.config.screen import CORPORATE_ACTION_THRESHOLD
 from trader.discovery.calendar import is_nse_holiday
 from trader.discovery.universe import get_equity_symbol_set
 from trader.nse import BhavcopyBlockedError, NSEClient, get_nse_client
@@ -45,7 +46,7 @@ REQUIRED_BHAVCOPY_COLUMNS = frozenset({
 })
 
 ALLOWED_SERIES = frozenset({"EQ", "BE"})
-SPLIT_THRESHOLD = 0.03
+SPLIT_THRESHOLD = CORPORATE_ACTION_THRESHOLD
 
 REQUIRED_UDIFF_COLUMNS = frozenset({
     "TckrSymb",

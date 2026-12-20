@@ -3,6 +3,7 @@ Phase 4 tests: WS8 (Weekly Review & Whitelisted Proposals) and INSTANCE_ID isola
 """
 from __future__ import annotations
 
+from contextlib import nullcontext
 from unittest.mock import patch
 
 from trader.config.rules import InvestorProfile, get_effective_rules
@@ -47,7 +48,8 @@ class TestWeeklyReview:
     def test_weekly_review_main_wires_gate_results(self, monkeypatch):
         monkeypatch.setenv("PAPER_TRADING_MODE", "true")
         recorded_lessons = []
-        with patch("trader.weekly_review.postgres.get_closed_positions", return_value=[]), \
+        with patch("trader.weekly_review.postgres.advisory_lock", return_value=nullcontext(True)), \
+             patch("trader.weekly_review.postgres.get_closed_positions", return_value=[]), \
              patch("trader.weekly_review.postgres.get_profile", return_value=None), \
              patch("trader.weekly_review.postgres.get_rule_overrides", return_value={}), \
              patch(

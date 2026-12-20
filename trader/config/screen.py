@@ -7,12 +7,17 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+# Single corporate-action split/bonus threshold shared by bhavcopy.py and eod_store.py.
+# Chosen as 0.03 (3%): catches all splits and bonuses >= 1:30 while avoiding false
+# positives from minor dividends or exchange reference-price rounding.
+CORPORATE_ACTION_THRESHOLD: float = 0.03
+
 
 @dataclass(frozen=True)
 class ScreenConfig:
     # Step 2: EOD store & corporate actions
     daily_gap_fill_sessions: int = 5
-    corporate_action_diff_threshold: float = 0.02     # >2% diff between stored close and prev_close
+    corporate_action_diff_threshold: float = CORPORATE_ACTION_THRESHOLD  # >3% diff between stored close and prev_close
     corporate_action_cooldown_sessions: int = 5       # exclude symbol for 5 sessions after split/bonus
     eod_table_size_alert_mb: float = 300.0            # alert if eod_bars exceeds ~300 MB
 

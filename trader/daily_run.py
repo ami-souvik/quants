@@ -73,6 +73,7 @@ def main() -> int:
     # Import after gate check so no broker module has a chance to initialise
     from trader.config.settings import get_settings
     from trader.orchestration.runner import run_daily
+    from trader.storage import postgres
 
     trade_date = os.environ.get("TRADE_DATE") or get_settings().trade_date or None  # allow override for backfill runs
     if trade_date:
@@ -84,7 +85,11 @@ def main() -> int:
     logger.info("Paper trading run starting for %s (dry_run=%s)", trade_date, dry_run)
 
     try:
-        run_state = run_daily(trade_date)
+        with postgres.advisory_lock("daily_run") as acquired:
+            if not acquired:
+                logger.info("Another daily_run holds the advisory lock — exiting cleanly.")
+                return 0
+            run_state = run_daily(trade_date)
     except KeyboardInterrupt:
         logger.info("Run interrupted by user.")
         _save_log_session(_log_file, run_started_at, trade_date)

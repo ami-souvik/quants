@@ -768,12 +768,26 @@ def run_daily(trade_date_str: str | None = None) -> DailyRunState:
 
     # Apply ex-date split/bonus factors to open positions and queued orders before raw fills/exits
     if hasattr(runtime, "get_split_events"):
-        apply_split_events_to_ledger(
+        applied_splits = apply_split_events_to_ledger(
             trade_date=trade_date_str,
             ledger=ledger,
             queued_orders=pre.queued_orders,
             split_events=runtime.get_split_events(),
         )
+        if applied_splits:
+            adjusted_syms = {ev.symbol.upper() for ev in applied_splits}
+            for order in pre.queued_orders:
+                if (
+                    str(order.get("symbol", "")).upper() in adjusted_syms
+                    and str(order.get("created_date", ""))[:10] < trade_date_str
+                ):
+                    try:
+                        postgres.put_pending_order(order)
+                    except Exception as exc:
+                        logger.warning(
+                            "[runner] Failed to persist split-adjusted pending_order %s: %s",
+                            order.get("symbol"), exc,
+                        )
 
     if hasattr(runtime, "preflight_llm"):
         runtime.preflight_llm(settings)

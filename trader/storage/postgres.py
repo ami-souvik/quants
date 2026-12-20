@@ -11,11 +11,13 @@ Clean relational table storage with native JSONB support:
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
+import hashlib
 import json
 import logging
 from datetime import datetime, date
 from decimal import Decimal
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Iterator, List, Optional
 from zoneinfo import ZoneInfo
 from trader.config.settings import get_settings
 
@@ -53,6 +55,53 @@ def _serialize_for_json(obj: Any) -> Any:
     if isinstance(obj, list):
         return [_serialize_for_json(v) for v in obj]
     return obj
+
+
+def _advisory_lock_key(instance_id: str, job_name: str) -> int:
+    """Stable signed 64-bit Postgres advisory lock key for (instance_id, job_name)."""
+    digest = hashlib.sha256(f"quants_lock:{instance_id}:{job_name}".encode("utf-8")).digest()
+    return int.from_bytes(digest[:8], byteorder="big", signed=True)
+
+
+@contextmanager
+def advisory_lock(job_name: str, instance_id: str | None = None) -> Iterator[bool]:
+    """
+    Acquire a session-level Postgres advisory lock (`pg_try_advisory_lock`) for
+    `(instance_id, job_name)` on a dedicated connection.
+
+    Yields True if the lock was acquired (or skipped in dry_run/is_mock mode),
+    False if another process already holds it. Releases on exit.
+    Note: Session-level advisory locks require a session-mode or direct Postgres
+    connection (e.g. port 5432), not transaction-mode pooling.
+    """
+    settings = get_settings()
+    if settings.dry_run or settings.is_mock:
+        yield True
+        return
+
+    inst = _inst(instance_id)
+    lock_key = _advisory_lock_key(inst, job_name)
+    conn = _get_connection()
+    acquired = False
+    try:
+        with conn.cursor() as cur:
+            cur.execute("SELECT pg_try_advisory_lock(%s) AS locked;", (lock_key,))
+            row = cur.fetchone()
+            acquired = bool(row["locked"]) if row else False
+        conn.commit()
+        yield acquired
+    finally:
+        if acquired:
+            try:
+                with conn.cursor() as cur:
+                    cur.execute("SELECT pg_advisory_unlock(%s);", (lock_key,))
+                conn.commit()
+            except Exception as exc:
+                logger.warning("Failed to release advisory lock %s/%s: %s", inst, job_name, exc)
+        try:
+            conn.close()
+        except Exception:
+            pass
 
 
 # ─── Positions ───────────────────────────────────────────────────────────────

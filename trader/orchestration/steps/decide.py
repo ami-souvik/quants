@@ -65,6 +65,38 @@ def run_decide_step(
     gate_passing: list[dict[str, Any]] = []
     wl_by_sym: dict[str, dict[str, Any]] = {}
 
+    # Compute real daily entries & sectors already used today (W9 / G12)
+    pre_entries_today = 0
+    pre_sectors_today: set[str] = set()
+    seen_entry_syms: set[str] = set()
+    if hasattr(db, "get_pending_orders"):
+        try:
+            existing_q = db.get_pending_orders(status="QUEUED")
+            if isinstance(existing_q, list):
+                for o in existing_q:
+                    if str(o.get("created_date", ""))[:10] == trade_date:
+                        sym_o = str(o.get("symbol", "")).upper()
+                        if sym_o and sym_o not in seen_entry_syms:
+                            seen_entry_syms.add(sym_o)
+                            pre_entries_today += 1
+                        sec_o = str(o.get("sector", "")).strip()
+                        if sec_o:
+                            pre_sectors_today.add(sec_o)
+        except Exception as exc:
+            logger.debug("[step5] Existing queued orders lookup skipped: %s", exc)
+    if hasattr(db, "get_trades_for_date"):
+        try:
+            todays_trades = db.get_trades_for_date(trade_date)
+            if isinstance(todays_trades, list):
+                for t in todays_trades:
+                    if str(t.get("side", "")).upper() == "BUY":
+                        sym_t = str(t.get("ticker", "")).upper()
+                        if sym_t and sym_t not in seen_entry_syms:
+                            seen_entry_syms.add(sym_t)
+                            pre_entries_today += 1
+        except Exception as exc:
+            logger.debug("[step5] Today's trades lookup skipped: %s", exc)
+
     for cand in candidates:
         ticker = cand.symbol
         state = ticker_states.get(ticker, {})
@@ -141,6 +173,23 @@ def run_decide_step(
         ev_check = event_check_fn(ticker)
         recently_stopped = ticker in stopped_out_dates
 
+        latest_bar_date = str(
+            mdata.get("latest_bar_date")
+            or (bars[-1].get("date", "") if bars else "")
+        )[:10]
+        data_is_fresh = bool(bars) and latest_bar_date == trade_date
+        is_circuit_locked = False
+        if bars:
+            last_bar = bars[-1]
+            try:
+                b_high = float(last_bar.get("high", 0.0))
+                b_low = float(last_bar.get("low", 0.0))
+                b_close = float(last_bar.get("close", 0.0))
+                if b_high > 0 and b_high == b_low and b_close > 0:
+                    is_circuit_locked = True
+            except (TypeError, ValueError):
+                pass
+
         gate_res = evaluate_autopilot_gate(
             symbol=ticker,
             sector=cand.sector,
@@ -162,8 +211,10 @@ def run_decide_step(
             restriction_status=rest_status,
             avg_traded_value_cr=avg_tv_cr,
             event_check=ev_check,
-            data_is_fresh=True,
-            is_circuit_locked=False,
+            data_is_fresh=data_is_fresh,
+            is_circuit_locked=is_circuit_locked,
+            new_entries_today=pre_entries_today,
+            sectors_entered_today=pre_sectors_today,
             recently_stopped_out=recently_stopped,
             weekly_return_pct=weekly_return_pct,
             daily_llm_cost_usd=daily_llm_cost_usd,
@@ -171,7 +222,7 @@ def run_decide_step(
             pm_sample_details=state.get("pm_sample_details"),
             restriction_meta=rmeta,
             circuit_breaker_meta=cb_meta,
-            latest_bar_date=str(mdata.get("latest_bar_date", "")),
+            latest_bar_date=latest_bar_date,
         )
         db.put_gate_result(gate_res.as_dict())
         res.gate_results.append(gate_res)
@@ -208,8 +259,12 @@ def run_decide_step(
 
     open_now = sum(1 for p in ledger.positions.values() if p.qty > 0)
     free_slots = max(0, rules.max_open_positions - open_now)
+    remaining_entries = max(0, 2 - pre_entries_today)
     selected, overflow = rank_and_select_candidates(
-        gate_passing, free_slots=free_slots, remaining_daily_entries=2
+        gate_passing,
+        free_slots=free_slots,
+        remaining_daily_entries=remaining_entries,
+        blocked_sectors=pre_sectors_today,
     )
 
     for item in selected:

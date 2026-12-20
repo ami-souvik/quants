@@ -39,8 +39,12 @@ def main() -> int:
         return 0
 
     try:
-        queued = postgres.get_pending_orders(status="QUEUED")
-        watchlist = postgres.get_watchlist()
+        with postgres.advisory_lock("pre_market") as acquired:
+            if not acquired:
+                logger.info("Another pre_market run holds the advisory lock — exiting cleanly.")
+                return 0
+            queued = postgres.get_pending_orders(status="QUEUED")
+            watchlist = postgres.get_watchlist()
     except Exception as exc:
         logger.warning("Pre-market digest DB read failed: %s", exc)
         send(

@@ -285,3 +285,79 @@ class TestW5ToW8AccountingCorrectness:
         assert pos.realised_pnl_inr == expected
         assert round(ledger.cash_inr - start_cash, 2) == expected
 
+
+class TestW9ToW12GateLocksAuthAndSplits:
+    def test_w9_decide_step_blocks_stale_circuit_locked_and_existing_daily_entries(self):
+        from trader.discovery.calendar import EventCheckResult
+        from trader.discovery.scanner import Candidate
+        from trader.orchestration.steps.decide import run_decide_step
+
+        rules = get_effective_rules(InvestorProfile())
+        ledger = PaperTradingLedger.from_scratch("2026-06-02")
+        stale_bars = [
+            {"date": f"2026-05-{i+1:02d}", "open": 100.0, "high": 102.0, "low": 98.0, "close": 100.0, "volume": 500_000}
+            for i in range(25)
+        ]
+        locked_bars = [
+            *stale_bars,
+            {"date": "2026-06-02", "open": 105.0, "high": 105.0, "low": 105.0, "close": 105.0, "volume": 10_000},
+        ]
+        cands = [
+            Candidate(symbol="STALE", name="Stale Co", sector="IT", trigger="breakout", watch_out="", already_ran=False, avg_traded_value_cr=50.0),
+            Candidate(symbol="LOCKED", name="Locked Co", sector="Auto", trigger="breakout", watch_out="", already_ran=False, avg_traded_value_cr=50.0),
+        ]
+        states = {
+            "STALE": {"market_data": {"bars": stale_bars, "latest_bar_date": "2026-05-25", "avg_traded_value_cr": 50.0}, "pm_samples": ["BUY", "BUY", "BUY"], "pm_output": {}, "scorecard_output": {"weighted_total": 4.2}},
+            "LOCKED": {"market_data": {"bars": locked_bars, "latest_bar_date": "2026-06-02", "avg_traded_value_cr": 50.0}, "pm_samples": ["BUY", "BUY", "BUY"], "pm_output": {}, "scorecard_output": {"weighted_total": 4.2}},
+        }
+        db = MagicMock()
+        db.get_pending_orders.return_value = [
+            {"created_date": "2026-06-02", "symbol": "TCS", "sector": "IT"},
+            {"created_date": "2026-06-02", "symbol": "HDFCBANK", "sector": "Banks"},
+        ]
+        db.get_trades_for_date.return_value = []
+        res = run_decide_step(
+            trade_date="2026-06-02", rules=rules, ledger=ledger, candidates=cands,
+            ticker_states=states, daily_llm_cost_usd=0.05, weekly_return_pct=0.0,
+            stopped_out_dates={}, db=db,
+            event_check_fn=lambda _s: EventCheckResult(True, False),
+            restriction_status_fn=lambda _s: "CLEAR",
+        )
+        by_sym = {g.symbol: g for g in res.gate_results}
+        assert "G11" in by_sym["STALE"].failing_rules
+        assert "G11" in by_sym["LOCKED"].failing_rules
+        assert "G12" in by_sym["STALE"].failing_rules
+        assert "G12" in by_sym["LOCKED"].failing_rules
+
+    def test_w10_advisory_lock_key_deterministic_and_blocks_when_held(self):
+        k1 = postgres._advisory_lock_key("main", "daily_run")
+        k2 = postgres._advisory_lock_key("main", "daily_run")
+        k3 = postgres._advisory_lock_key("other", "daily_run")
+        assert k1 == k2 and k1 != k3
+        assert -(2**63) <= k1 < 2**63
+
+        conn, executed, cur = _mock_conn_capture()
+        cur.fetchone.return_value = {"locked": False}
+        with patch("trader.storage.postgres.get_settings", return_value=MagicMock(dry_run=False, is_mock=False, instance_id="main")), \
+             patch("trader.storage.postgres._get_connection", return_value=conn):
+            with postgres.advisory_lock("daily_run") as acq:
+                assert acq is False
+        assert any("pg_try_advisory_lock" in sql for sql, _ in executed)
+        assert not any("pg_advisory_unlock" in sql for sql, _ in executed)
+
+    def test_w12_unified_corporate_action_threshold(self):
+        from trader.config.screen import CORPORATE_ACTION_THRESHOLD, ScreenConfig
+        from trader.ingestion.bhavcopy import SPLIT_THRESHOLD
+        from trader.data.eod_store import detect_corporate_actions
+
+        assert CORPORATE_ACTION_THRESHOLD == 0.03
+        assert SPLIT_THRESHOLD == CORPORATE_ACTION_THRESHOLD
+        assert ScreenConfig().corporate_action_diff_threshold == CORPORATE_ACTION_THRESHOLD
+        # 2.5% diff should NOT trigger under unified 3% threshold
+        evs = detect_corporate_actions({"TCS": 1000.0}, [{"symbol": "TCS", "prev_close": 975.0}], "2026-06-02")
+        assert evs == []
+        # 50% split MUST trigger
+        evs2 = detect_corporate_actions({"TCS": 1000.0}, [{"symbol": "TCS", "prev_close": 500.0}], "2026-06-02")
+        assert len(evs2) == 1
+
+

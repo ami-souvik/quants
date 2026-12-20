@@ -355,6 +355,16 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(report, indent=2, default=str))
         return 0
 
+    if not args.dry_run:
+        with postgres.advisory_lock("weekly_review") as acquired:
+            if not acquired:
+                logger.info("Another weekly_review holds the advisory lock — exiting cleanly.")
+                return 0
+            return _run_weekly_review(args, week_start, week_end, run_date, settings)
+    return _run_weekly_review(args, week_start, week_end, run_date, settings)
+
+
+def _run_weekly_review(args, week_start: str, week_end: str, run_date: str, settings) -> int:
     try:
         closed = postgres.get_closed_positions()
         profile = postgres.get_profile()

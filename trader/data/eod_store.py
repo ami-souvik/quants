@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from datetime import date, timedelta
 from typing import Any, Callable
 
-from trader.config.screen import ScreenConfig
+from trader.config.screen import CORPORATE_ACTION_THRESHOLD, ScreenConfig
 from trader.discovery.calendar import is_nse_holiday
 from trader.ingestion.bhavcopy import (
     parse_bhavcopy_csv,
@@ -114,13 +114,13 @@ def detect_corporate_actions(
     incoming_rows: list[dict[str, Any]],
     trade_date: str,
     *,
-    diff_threshold: float = 0.02,
+    diff_threshold: float = CORPORATE_ACTION_THRESHOLD,
 ) -> list[CorporateActionEvent]:
     """
     Detect split/bonus corporate actions by comparing each symbol's stored previous
     close against today's Bhavcopy `prev_close`.
 
-    When |bhavcopy_prev_close - stored_prev_close| / stored_prev_close > diff_threshold (2%),
+    When |bhavcopy_prev_close - stored_prev_close| / stored_prev_close > diff_threshold (default 3%),
     records factor = bhavcopy_prev_close / stored_prev_close.
     """
     events: list[CorporateActionEvent] = []

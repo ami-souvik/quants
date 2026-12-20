@@ -59,6 +59,13 @@ async function checkNseHoliday(nseDateStr: string): Promise<HolidayCheck> {
 
 export async function GET(request: NextRequest) {
   const cronSecret = process.env.CRON_SECRET;
+  const isVercelProd = process.env.VERCEL_ENV === "production";
+  if (isVercelProd && !cronSecret) {
+    return NextResponse.json(
+      { error: "Server misconfigured: CRON_SECRET is required in production" },
+      { status: 500 }
+    );
+  }
   if (cronSecret) {
     const authHeader = request.headers.get("authorization");
     if (authHeader !== `Bearer ${cronSecret}`) {

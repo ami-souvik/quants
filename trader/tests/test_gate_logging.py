@@ -344,7 +344,7 @@ class TestDecideFunnelAlertsAndPersistence:
         cands = [Candidate(symbol="TCS", name="TCS", sector="IT", trigger="breakout", watch_out="none", avg_traded_value_cr=50.0)]
         states = {
             "TCS": {
-                "market_data": {"bars": bars, "avg_traded_value_cr": 50.0},
+                "market_data": {"bars": bars, "latest_bar_date": "2026-06-02", "avg_traded_value_cr": 50.0},
                 "pm_output": {"decision": "BUY"},
                 "pm_samples": ["BUY", "BUY", "BUY"],
                 "scorecard_output": {"weighted_total": 4.2},

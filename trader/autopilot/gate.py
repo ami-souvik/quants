@@ -1265,6 +1265,7 @@ def rank_and_select_candidates(
     passed_items: list[dict[str, Any]],
     free_slots: int,
     remaining_daily_entries: int = 2,
+    blocked_sectors: set[str] | None = None,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """
     Rank gate-passing candidates by (score, net_rr) descending and select up to
@@ -1280,7 +1281,7 @@ def rank_and_select_candidates(
     cap = max(0, min(free_slots, remaining_daily_entries))
     selected: list[dict[str, Any]] = []
     overflow: list[dict[str, Any]] = []
-    used_sectors: set[str] = set()
+    used_sectors: set[str] = set(blocked_sectors or ())
 
     for item in ranked:
         sector = str(item.get("sector", "Unknown"))

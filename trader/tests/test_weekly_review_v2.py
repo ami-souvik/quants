@@ -337,6 +337,7 @@ class TestIdempotencyAndSlack:
         from contextlib import ExitStack
 
         patches = [
+            patch("trader.weekly_review.postgres.advisory_lock", side_effect=lambda *_a, **_kw: __import__("contextlib").nullcontext(True)),
             patch("trader.weekly_review.postgres.get_closed_positions", return_value=[]),
             patch("trader.weekly_review.postgres.get_profile", return_value=None),
             patch("trader.weekly_review.postgres.get_rule_overrides", return_value={}),
