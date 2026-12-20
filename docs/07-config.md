@@ -50,6 +50,14 @@
 | `BHAVCOPY_LOOKBACK_DAYS` | `300` | Discovery | No | `settings.py`, `runtime.py` | `.env`, Actions |
 | `BHAVCOPY_POLL_ATTEMPTS` | `1` | Discovery | No | `settings.py`, `runtime.py` | `.env`, Actions |
 | `BHAVCOPY_POLL_INTERVAL_SECONDS` | `0.0` | Discovery | No | `settings.py`, `runtime.py` | `.env`, Actions |
+| `SCREEN_MODE` | `legacy` | Discovery | No | `settings.py`, `runner.py` | `.env`, Actions var |
+| `EOD_STORE_BACKEND` | `postgres` | Discovery | No | `settings.py`, `runner.py`, `replay_screen.py` | `.env`, Actions var |
+| `EOD_ARCHIVE_LOCAL_PATH` | `data/eod_bars.parquet` | Discovery | No | `settings.py`, `runner.py`, `archive_cli.py`, `replay_screen.py` | `.env` |
+| `EOD_ARCHIVE_MAX_SESSIONS` | `520` | Discovery | No | `settings.py`, `runner.py`, `archive_cli.py` | `.env`, Actions |
+| `EOD_ARCHIVE_REPO` | `""` (`GITHUB_REPOSITORY`) | Discovery | No | `settings.py`, `parquet_archive.py` | `.env`, Actions |
+| `EOD_ARCHIVE_RELEASE_TAG` | `eod-archive` | Discovery | No | `settings.py`, `parquet_archive.py` | `.env`, Actions |
+| `EOD_ARCHIVE_ASSET_NAME` | `eod_bars.parquet` | Discovery | No | `settings.py`, `parquet_archive.py` | `.env`, Actions |
+| `EOD_ARCHIVE_TOKEN` | `""` (`GITHUB_TOKEN`) | Discovery | **Yes** | `settings.py`, `parquet_archive.py` | `.env`, Actions secret |
 | `WEEKLY_REVIEW_LLM_NARRATIVE` | `false` | Weekly Review | No | `settings.py`, `weekly_review.py`, `review/renderer.py` | `.env`, Actions |
 | `WEEKLY_REVIEW_NARRATIVE_MODEL` | `google/gemini-2.5-flash` | Weekly Review | No | `settings.py`, `weekly_review.py`, `review/renderer.py` | `.env`, Actions |
 | `WEEK_END` | today IST | Runtime | No | `weekly_review.py` | CLI / backfill |

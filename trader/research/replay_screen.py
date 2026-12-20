@@ -432,16 +432,41 @@ def main() -> int:
     parser.add_argument("--from", dest="from_date", required=True, help="Start date YYYY-MM-DD")
     parser.add_argument("--to", dest="to_date", required=True, help="End date YYYY-MM-DD")
     parser.add_argument("--csv", default="logs/replay_screen.csv", help="Output CSV path")
+    parser.add_argument(
+        "--source",
+        choices=("auto", "parquet", "postgres"),
+        default="auto",
+        help="Bar store source (default: auto follows EOD_STORE_BACKEND)",
+    )
+    parser.add_argument(
+        "--parquet",
+        default="",
+        help="Path to rolling Parquet archive (default: EOD_ARCHIVE_LOCAL_PATH)",
+    )
     args = parser.parse_args()
 
     setup_logging()
-    from trader.storage import postgres as db
+    from trader.config.settings import get_settings
+    settings = get_settings()
 
     # Load generous warmup before from_date (>= 120 sessions + buffer) and tail after to_date for exits
     load_start = (date.fromisoformat(args.from_date) - timedelta(days=260)).isoformat()
     load_end = (date.fromisoformat(args.to_date) + timedelta(days=35)).isoformat()
-    raw_rows = db.get_eod_bars_range(load_start, load_end)
-    bars_df = pd.DataFrame(raw_rows) if raw_rows else pd.DataFrame()
+
+    source = args.source
+    if source == "auto":
+        source = "parquet" if (args.parquet or settings.eod_store_backend == "parquet") else "postgres"
+
+    if source == "parquet":
+        from trader.data.parquet_archive import filter_archive_range, load_archive_df
+        archive_path = args.parquet or settings.eod_archive_local_path
+        archive_df = load_archive_df(archive_path)
+        bars_df = filter_archive_range(archive_df, load_start, load_end)
+        logger.info("[replay] Loaded %d rows from %s (%s -> %s)", len(bars_df), archive_path, load_start, load_end)
+    else:
+        from trader.storage import postgres as db
+        raw_rows = db.get_eod_bars_range(load_start, load_end)
+        bars_df = pd.DataFrame(raw_rows) if raw_rows else pd.DataFrame()
 
     nifty_df = None
     try:

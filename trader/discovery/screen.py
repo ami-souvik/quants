@@ -259,7 +259,8 @@ def build_eligible_universe(
             _excl("non_eq_series")
             continue
 
-        row_isin = str(getattr(row, "isin", "") or "").upper()
+        raw_isin = getattr(row, "isin", None)
+        row_isin = "" if (raw_isin is None or pd.isna(raw_isin)) else str(raw_isin).strip().upper()
         master_entry = equity_master.get(sym) if equity_master else None
         eff_isin = (master_entry.get("isin") if master_entry else "") or row_isin
         eff_name = (master_entry.get("name") if master_entry else "") or get_ticker_meta(sym, isin=eff_isin).name
@@ -667,7 +668,7 @@ def run_deterministic_screen(
                 "high": float(r.high),
                 "low": float(r.low),
                 "close": float(r.close),
-                "volume": int(float(r.volume or 0)),
+                "volume": 0 if pd.isna(r.volume) else int(float(r.volume)),
             }
             for r in tail_grp.itertuples(index=False)
         ]

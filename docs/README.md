@@ -27,6 +27,7 @@ Quants is a **personal, paper-only** research and autopilot trading system for I
 | [11-testing.md](11-testing.md) | Test layers and mock E2E guide |
 | [12-evaluation.md](12-evaluation.md) | Shakedown and evaluation protocol |
 | [13-weekly-review.md](13-weekly-review.md) | Weekly diagnostic report guide & zero-trade example |
+| [14-bhavcopy-and-parquet-archive.md](14-bhavcopy-and-parquet-archive.md) | Bhavcopy tracking, splits, and rolling GitHub Release Parquet archive |
 | [GLOSSARY.md](GLOSSARY.md) | Trading & system terms |
 | [DECISIONS.md](DECISIONS.md) | Architecture decision records |
 | [MOCK_E2E_GUIDE.md](MOCK_E2E_GUIDE.md) | Running the full flow with `IS_MOCK=true` |

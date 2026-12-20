@@ -134,6 +134,15 @@ class Settings(BaseSettings):
     # Screening mode: legacy (default) | shadow | deterministic
     screen_mode: Literal["legacy", "shadow", "deterministic"] = Field(default="legacy")
 
+    # Full-EQ EOD archive backend: postgres (default) | parquet (rolling GitHub Release asset)
+    eod_store_backend: Literal["postgres", "parquet"] = Field(default="postgres")
+    eod_archive_local_path: str = Field(default="data/eod_bars.parquet")
+    eod_archive_max_sessions: int = Field(default=520)
+    eod_archive_repo: str = Field(default="")
+    eod_archive_release_tag: str = Field(default="eod-archive")
+    eod_archive_asset_name: str = Field(default="eod_bars.parquet")
+    eod_archive_token: str = Field(default="")
+
     # NSE Bhavcopy market-bar store (Option A)
     bhavcopy_enabled: bool = Field(default=True)
     bhavcopy_lookback_days: int = Field(default=300)

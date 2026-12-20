@@ -592,27 +592,66 @@ def _execute_deterministic_screen(
     from trader.discovery.screen import fetch_nse_equity_master, run_deterministic_screen
 
     cfg = ScreenConfig()
-    if not getattr(settings, "is_mock", False):
-        try:
-            sync_eod_daily(
-                trade_date_str,
-                db=db,
-                config=cfg,
-                is_holiday_fn=runtime.is_holiday,
-            )
-        except Exception as exc:
-            logger.warning("[screen] Daily eod_bars sync failed (continuing with stored bars): %s", exc)
-
-    # Load ~260 calendar days (~180 trading sessions) up to trade_date_str
     start_str = (trade_date - timedelta(days=260)).isoformat()
-    raw_rows = db.get_eod_bars_range(start_str, trade_date_str)
-    bars_df = pd.DataFrame(raw_rows) if raw_rows else pd.DataFrame()
+    backend = getattr(settings, "eod_store_backend", "postgres")
+    ca_cooldown_from_sync: set[str] = set()
 
-    cooldown_syms = set()
-    try:
-        cooldown_syms = db.get_corporate_action_cooldown_symbols(
-            trade_date_str, cooldown_sessions=cfg.corporate_action_cooldown_sessions
+    if backend == "parquet":
+        from trader.data.parquet_archive import (
+            build_release_archive_from_settings,
+            filter_archive_range,
+            load_archive_df,
+            sync_eod_archive_daily,
         )
+
+        local_path = getattr(settings, "eod_archive_local_path", "data/eod_bars.parquet")
+        max_sessions = int(getattr(settings, "eod_archive_max_sessions", 520))
+        if not getattr(settings, "is_mock", False):
+            release_client = build_release_archive_from_settings(settings)
+            try:
+                archive_df, sync_res = sync_eod_archive_daily(
+                    trade_date_str,
+                    local_path=local_path,
+                    max_sessions=max_sessions,
+                    release_client=release_client,
+                    db=db,
+                    config=cfg,
+                    is_holiday_fn=runtime.is_holiday,
+                    persist=not getattr(settings, "dry_run", False),
+                )
+                ca_cooldown_from_sync = {ev.symbol.upper() for ev in sync_res.corporate_actions}
+                logger.info(
+                    "[screen][parquet] Archive ready: %d total rows (%.2f MB), ingested=%d date(s)",
+                    len(archive_df), sync_res.table_size_mb, len(sync_res.ingested_dates),
+                )
+            except Exception as exc:
+                logger.warning("[screen][parquet] Sync failed (using local archive if present): %s", exc)
+                archive_df = load_archive_df(local_path)
+        else:
+            archive_df = load_archive_df(local_path)
+
+        bars_df = filter_archive_range(archive_df, start_str, trade_date_str)
+    else:
+        if not getattr(settings, "is_mock", False):
+            try:
+                sync_eod_daily(
+                    trade_date_str,
+                    db=db,
+                    config=cfg,
+                    is_holiday_fn=runtime.is_holiday,
+                )
+            except Exception as exc:
+                logger.warning("[screen] Daily eod_bars sync failed (continuing with stored bars): %s", exc)
+
+        # Load ~260 calendar days (~180 trading sessions) up to trade_date_str
+        raw_rows = db.get_eod_bars_range(start_str, trade_date_str)
+        bars_df = pd.DataFrame(raw_rows) if raw_rows else pd.DataFrame()
+
+    cooldown_syms = set(ca_cooldown_from_sync)
+    try:
+        cooldown_syms |= set(db.get_corporate_action_cooldown_symbols(
+            trade_date_str, cooldown_sessions=cfg.corporate_action_cooldown_sessions
+        ))
     except Exception as exc:
         logger.warning("[screen] Corporate action cooldown lookup failed: %s", exc)
 
@@ -809,6 +848,7 @@ def run_daily(trade_date_str: str | None = None) -> DailyRunState:
 
     # ── Optional Deterministic Full-EQ Screen (legacy | shadow | deterministic) ─
     screen_mode = getattr(settings, "screen_mode", "legacy")
+    logger.info("SCREEN MODE: %s", screen_mode)
     screen_res = None
     override_candidates = None
     override_scanned_count = None

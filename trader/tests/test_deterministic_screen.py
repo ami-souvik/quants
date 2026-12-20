@@ -296,6 +296,13 @@ class TestEligibleUniverse:
         assert classify_equity_exclusion("SOMEMF", isin="INF123A01010") == "etf_mf"
         assert classify_equity_exclusion("GOVTBOND", isin="IN0020200010") == "non_ine_isin"
 
+    def test_nullable_parquet_string_na_isin_does_not_crash(self):
+        dates = _trading_dates(125, start="2025-01-01")
+        df = pd.DataFrame(_make_symbol_bars("CLEANCO", dates, [200.0] * 125, volume=500_000))
+        df["isin"] = pd.Series([pd.NA] * len(df), dtype="string")
+        res = build_eligible_universe(df, dates[-1], _make_rules(), ScreenConfig())
+        assert "CLEANCO" in res.eligible_symbols
+
 
 # ── 4. Features & Setups (Synthetic Bars) ────────────────────────────────────
 

@@ -16,6 +16,9 @@ concurrency:
   group: post-close
   cancel-in-progress: false
 
+permissions:
+  contents: write
+
 jobs:
   post_close:
     runs-on: ubuntu-latest
@@ -44,6 +47,13 @@ jobs:
           SLACK_ALERTS_ENABLED: "true"
           BHAVCOPY_POLL_ATTEMPTS: "4"
           BHAVCOPY_POLL_INTERVAL_SECONDS: "180"
+          SCREEN_MODE: ${{ vars.SCREEN_MODE || 'deterministic' }}
+          EOD_STORE_BACKEND: ${{ vars.EOD_STORE_BACKEND || 'postgres' }}
+          EOD_ARCHIVE_REPO: ${{ github.repository }}
+          EOD_ARCHIVE_RELEASE_TAG: "eod-archive"
+          EOD_ARCHIVE_ASSET_NAME: "eod_bars.parquet"
+          EOD_ARCHIVE_MAX_SESSIONS: "520"
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
           # 1. Extraction & classification (keep cheap & fast)
           AGENT_MODEL_NEWS_SENTIMENT: ${{ secrets.AGENT_MODEL_NEWS_SENTIMENT }}
